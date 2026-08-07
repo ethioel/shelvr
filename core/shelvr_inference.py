@@ -1,5 +1,5 @@
 # shelvr_inference.py
-# Proprietary Inference Engine for shelvr
+# Proprietary Inference Engine for shelvr v3.0 (12 Categories)
 # Copyright (c) 2026 Samuel.K. All Rights Reserved.
 
 import joblib
@@ -44,7 +44,9 @@ class shelvrEngine:
         mod_time = stat.st_mtime if stat else time.time()
         dt = pd.Timestamp(mod_time, unit='s')
 
-        doc_exts = ['.pdf', '.docx', '.txt', '.md', '.rtf', '.odt', '.xlsx', '.pptx', '.csv']
+        # ---- 18 EXACT FEATURES (Must match training) ----
+        doc_like_exts = ['.pdf', '.docx', '.txt', '.md', '.rtf', '.odt', '.pages', '.key', '.doc', '.wps', '.wpd',
+                        '.xls', '.xlsx', '.ods', '.csv', '.tsv', '.ppt', '.pptx', '.odp', '.key', '.pps']
         
         feature_dict = {
             'size_kb': size_kb,
@@ -63,9 +65,8 @@ class shelvrEngine:
             'hour_cos': np.cos(2 * np.pi * dt.hour / 24),
             'day_sin': np.sin(2 * np.pi * dt.weekday() / 7),
             'day_cos': np.cos(2 * np.pi * dt.weekday() / 7),
-            # New features
             'ext_len': len(ext),
-            'is_doc_ext': 1 if ext in doc_exts else 0,
+            'is_doc_ext': 1 if ext in doc_like_exts else 0,
         }
         return pd.DataFrame([feature_dict])
 
