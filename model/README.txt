@@ -4,7 +4,7 @@ On the first run of shelvr, the app will automatically download the
 required ML model files (.joblib) from the official Kaggle dataset.
 
 If you are offline, you can manually download the following files from:
-https://www.kaggle.com/datasets/samuelk/shelvr-ensemble-model
+https://www.kaggle.com/datasets/ethioel/shelvr-ensemble-model
 
 - shelvr_stacker.joblib
 - shelvr_scaler.joblib
