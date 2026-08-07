@@ -1,5 +1,6 @@
 # shelvr_app.py
-# Made by Samuel.K - The Intelligent File Butler
+# shelvr - The Intelligent File Butler
+# Made by Samuel.K
 # This file is OPEN SOURCE. Enjoy contributing to the UI!
 
 from textual.app import App, ComposeResult
@@ -29,18 +30,15 @@ def ensure_models_downloaded():
         "shelvr_label_encoder.joblib"
     ]
     
-    # Check if any model file is missing
     missing = [f for f in required_files if not (model_dir / f).exists()]
     
     if missing:
         print("📦 shelvr: Downloading ML models from Kaggle...")
         try:
             import kagglehub
-           
-            dataset_path = kagglehub.dataset_download("ethioel/shelvr-ensemble-model")
+            dataset_path = kagglehub.dataset_download("https://www.kaggle.com/datasets/ethioel/shelvr-ensemble-model)
             src_path = Path(dataset_path)
             
-            # Copy models to ./models
             for file in required_files:
                 src_file = src_path / file
                 if src_file.exists():
@@ -48,7 +46,6 @@ def ensure_models_downloaded():
                     print(f"  ✅ Downloaded {file}")
                 else:
                     print(f"  ⚠️ Warning: {file} not found in Kaggle dataset.")
-            
             print("✅ Models ready in ./models/")
         except ImportError:
             print("❌ kagglehub not installed. Please run: pip install kagglehub")
@@ -62,17 +59,32 @@ def ensure_models_downloaded():
 # Run the auto-downloader before loading the app
 ensure_models_downloaded()
 
-# ---- Now import the INFERENCE ENGINE (This is the OBFUSCATED part) ----
-# We need to point to the core folder
+# ---- Import the OBFUSCATED inference engine ----
 sys.path.insert(0, str(Path(__file__).parent / "core"))
 from shelvr_inference import shelvrEngine
 
-# ---- THE SMART SCANNER ----
+# ---- EMOJI MAP FOR 12 CATEGORIES ----
+CATEGORY_EMOJI = {
+    'code': '💻 Code',
+    'document': '📄 Docs',
+    'image': '📸 Image',
+    'video': '🎬 Video',
+    'audio': '🎵 Audio',
+    'archive': '📦 Archive',
+    'log': '📜 Logs',
+    'config': '⚙️ Config',
+    'executable': '⚡ Executable',
+    'spreadsheet': '📊 Spreadsheet',
+    'presentation': '📽️ Presentation',
+    'ebook': '📚 Ebook'
+}
+
+# ---- THE INTELLIGENT SCANNER ----
 class shelvrScanner:
     def __init__(self, downloads_path: str):
         self.path = Path(downloads_path)
         self.df = None
-        # Load the ML engine using the local models folder
+        # Load the ML engine from local models
         model_dir = Path("./models")
         self.ml_engine = shelvrEngine(
             model_path=str(model_dir / "shelvr_stacker.joblib")
@@ -82,16 +94,18 @@ class shelvrScanner:
         data = []
         files = list(self.path.iterdir())
         total = len(files)
-        
+
         for idx, file in enumerate(files):
             if file.is_file():
                 stat = file.stat()
+                # Calculate fast hash for duplicate detection (optional)
                 hash_md5 = None
                 try:
                     with open(file, "rb") as f:
                         hash_md5 = hashlib.md5(f.read(1024*1024)).hexdigest()
-                except: pass
-                
+                except:
+                    pass
+
                 row = {
                     "name": file.name,
                     "path": str(file),
@@ -100,28 +114,43 @@ class shelvrScanner:
                     "ext": file.suffix.lower(),
                     "hash": hash_md5,
                 }
-                
+
                 if use_ml:
                     try:
                         pred = self.ml_engine.predict(str(file))
-                        emoji_map = {
-                            'code': '💻 Code', 'document': '📄 Docs', 'image': '📸 Image',
-                            'video': '🎬 Video', 'archive': '📦 Archive', 'log': '📜 Logs',
-                            'config': '⚙️ Config', 'executable': '⚡ Executable'
-                        }
-                        row['category'] = emoji_map.get(pred, '📁 ' + pred.title())
+                        row['category'] = CATEGORY_EMOJI.get(pred, '📁 ' + pred.title())
                     except Exception as e:
                         row['category'] = "⚠️ Error"
                 else:
+                    # Fallback: extension-based sorting
                     def categorize(ext):
-                        if ext in ['.jpg', '.png', '.gif', '.bmp']: return "📸 Images"
-                        if ext in ['.mp4', '.mkv', '.avi']: return "🎬 Videos"
-                        if ext in ['.zip', '.rar', '.7z']: return "📦 Archives"
-                        if ext in ['.py', '.js', '.html']: return "💻 Code"
-                        if ext in ['.pdf', '.docx', '.txt']: return "📄 Documents"
-                        return "📁 Others"
+                        ext_map = {
+                            '.py': '💻 Code', '.js': '💻 Code', '.html': '💻 Code',
+                            '.css': '💻 Code', '.cpp': '💻 Code', '.java': '💻 Code',
+                            '.pdf': '📄 Docs', '.docx': '📄 Docs', '.txt': '📄 Docs',
+                            '.md': '📄 Docs', '.rtf': '📄 Docs', '.odt': '📄 Docs',
+                            '.jpg': '📸 Image', '.png': '📸 Image', '.gif': '📸 Image',
+                            '.bmp': '📸 Image', '.webp': '📸 Image', '.svg': '📸 Image',
+                            '.mp4': '🎬 Video', '.mkv': '🎬 Video', '.avi': '🎬 Video',
+                            '.mov': '🎬 Video', '.wmv': '🎬 Video', '.flv': '🎬 Video',
+                            '.mp3': '🎵 Audio', '.wav': '🎵 Audio', '.wma': '🎵 Audio',
+                            '.aac': '🎵 Audio', '.flac': '🎵 Audio', '.ogg': '🎵 Audio',
+                            '.zip': '📦 Archive', '.rar': '📦 Archive', '.7z': '📦 Archive',
+                            '.tar.gz': '📦 Archive', '.tgz': '📦 Archive', '.bz2': '📦 Archive',
+                            '.log': '📜 Logs', '.out': '📜 Logs', '.err': '📜 Logs',
+                            '.json': '⚙️ Config', '.yaml': '⚙️ Config', '.yml': '⚙️ Config',
+                            '.xml': '⚙️ Config', '.ini': '⚙️ Config', '.toml': '⚙️ Config',
+                            '.exe': '⚡ Executable', '.msi': '⚡ Executable', '.dmg': '⚡ Executable',
+                            '.sh': '⚡ Executable', '.bat': '⚡ Executable', '.bin': '⚡ Executable',
+                            '.xls': '📊 Spreadsheet', '.xlsx': '📊 Spreadsheet', 
+                            '.ods': '📊 Spreadsheet', '.csv': '📊 Spreadsheet',
+                            '.ppt': '📽️ Presentation', '.pptx': '📽️ Presentation',
+                            '.odp': '📽️ Presentation', '.key': '📽️ Presentation',
+                            '.epub': '📚 Ebook', '.mobi': '📚 Ebook', '.azw': '📚 Ebook',
+                        }
+                        return ext_map.get(ext, '📁 Other')
                     row['category'] = categorize(row['ext'])
-                
+
                 data.append(row)
 
             if progress_callback and idx % 10 == 0:
@@ -130,7 +159,7 @@ class shelvrScanner:
         self.df = pd.DataFrame(data)
         return self.df
 
-# ---- THE BEAUTIFUL UI ----
+# ---- THE TEXTUAL APP ----
 class shelvrApp(App):
     CSS = """
     Screen { background: #1e1e2e; }
@@ -147,7 +176,7 @@ class shelvrApp(App):
     #brand-label { color: #f9e2af; text-style: bold; text-align: center; margin-bottom: 1; }
     .footer-brand { color: #a6adc8; text-style: italic; }
     """
-    
+
     def __init__(self):
         super().__init__()
         self.scanner = shelvrScanner(str(Path.home() / "Downloads"))
@@ -157,7 +186,7 @@ class shelvrApp(App):
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         yield Container(
-            Label("📦 shelvr v1.0  |  Made by Samuel.K", id="brand-label"),
+            Label("📦 shelvr v3.2  |  Made by Samuel.K", id="brand-label"),
             Horizontal(
                 Container(
                     Label("📂 INTELLIGENT SORTER", classes="highlight"),
@@ -197,7 +226,8 @@ class shelvrApp(App):
     async def scan_folder(self, use_ml=False):
         progress = self.query_one("#progress")
         progress.update(total=100, progress=0)
-        def update_prog(val): progress.update(progress=val)
+        def update_prog(val): 
+            progress.update(progress=val)
         
         self.df = self.scanner.scan(use_ml=use_ml, progress_callback=update_prog)
         self.refresh_table()
@@ -214,7 +244,13 @@ class shelvrApp(App):
             if filter_ext:
                 data = data[data['ext'].str.contains(filter_ext, case=False)]
             for _, row in data.sort_values('modified', ascending=False).head(50).iterrows():
-                table.add_row(row['name'][:25], f"{row['size_mb']:.1f}MB", row['modified'].strftime("%Y-%m-%d"), row['category'], "[ ]")
+                table.add_row(
+                    row['name'][:25], 
+                    f"{row['size_mb']:.1f}MB", 
+                    row['modified'].strftime("%Y-%m-%d"), 
+                    row['category'], 
+                    "[ ]"
+                )
 
     def update_stats(self):
         if self.df is None or self.df.empty:
@@ -246,8 +282,13 @@ class shelvrApp(App):
             count = len(self.to_delete)
             self.query_one("#delete-list").update(f"⏳ Deleting {count} files...")
             for path in self.to_delete:
-                try: send2trash(path) if safe_mode else os.remove(path)
-                except: pass
+                try: 
+                    if safe_mode:
+                        send2trash(path)
+                    else:
+                        os.remove(path)
+                except Exception as e:
+                    pass  # log error if needed
             self.query_one("#delete-list").update(f"✅ Deleted {count} files (Safe: {safe_mode})!")
             self.to_delete = []
             self.scan_folder(use_ml=False)
