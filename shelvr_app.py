@@ -36,8 +36,8 @@ def ensure_models_downloaded():
         print("📦 shelvr: Downloading ML models from Kaggle...")
         try:
             import kagglehub
-            # Replace 'samuelk' with your actual Kaggle username
-            dataset_path = kagglehub.dataset_download("samuelk/shelvr-ensemble-model")
+           
+            dataset_path = kagglehub.dataset_download("ethioel/shelvr-ensemble-model")
             src_path = Path(dataset_path)
             
             # Copy models to ./models
