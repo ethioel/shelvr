@@ -1,0 +1,29 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*.so
+
+# Obfuscation artifacts
+dist/
+build/
+*.spec
+.pyarmor_result/
+
+# Local model files (these are downloaded from Kaggle)
+models/*.joblib
+models/*.pkl
+
+# Virtual environments
+venv/
+env/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
