@@ -60,6 +60,19 @@ Changelog = "https://github.com/ethioel/shelvr/blob/main/CHANGELOG.md"
 [tool.hatch.build.targets.wheel]
 packages = ["src/shelvr"]
 
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+module = [
+    "kagglehub",
+    "send2trash",
+    "pandas",
+    "shelvr_inference",
+]
+ignore_missing_imports = true
 [tool.ruff]
 target-version = "py310"
 line-length = 100
