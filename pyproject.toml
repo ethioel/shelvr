@@ -1,0 +1,106 @@
+[build-system]
+requires = ["hatchling>=1.18.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shelvr"
+version = "2.0"
+description = "The Intelligent File Butler — AI-powered terminal file organizer"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+    {name = "Samuel.K", email = "samkahsay.dev@gmail.com"},
+]
+keywords = ["cli", "tui", "file-organizer", "machine-learning", "terminal"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: System :: Filesystems",
+    "Topic :: Utilities",
+]
+dependencies = [
+    "textual>=0.58.0",
+    "pandas>=2.0.0",
+    "send2trash>=1.8.0",
+    "httpx>=0.27.0",
+    "rich>=13.0.0",
+    "kagglehub>=0.1.0",
+    "platformdirs>=4.0.0",
+]
+
+[project.optional-dependencies]
+ml = ["joblib>=1.3.0", "scikit-learn>=1.3.0"]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-cov>=4.1.0",
+    "ruff>=0.4.0",
+    "mypy>=1.8.0",
+    "pre-commit>=3.6.0",
+    "textual-dev>=1.5.0",
+]
+
+[project.scripts]
+shelvr = "shelvr.app:main"
+
+[project.urls]
+Homepage = "https://github.com/ethioel/shelvr"
+Repository = "https://github.com/ethioel/shelvr"
+Issues = "https://github.com/ethioel/shelvr/issues"
+Changelog = "https://github.com/ethioel/shelvr/blob/main/CHANGELOG.md"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shelvr"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # Pyflakes
+    "I",   # isort
+    "N",   # pep8-naming
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "C4",  # flake8-comprehensions
+    "SIM", # flake8-simplify
+    "TCH", # flake8-type-checking
+]
+ignore = ["E501"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+warn_return_any = true
+warn_unused_ignores = true
+show_error_codes = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "--cov=shelvr --cov-report=term-missing --cov-report=html"
+
+[tool.coverage.run]
+source = ["src/shelvr"]
+branch = true
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+]

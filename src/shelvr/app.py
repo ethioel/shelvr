@@ -1,0 +1,573 @@
+"""Main Textual TUI application for shelvr."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import ClassVar
+
+from textual.app import App, ComposeResult
+from textual.containers import Container, Horizontal, Vertical
+from textual.reactive import reactive
+from textual.screen import ModalScreen
+from textual.widgets import (
+    Button,
+    DataTable,
+    Footer,
+    Header,
+    Input,
+    Label,
+    ProgressBar,
+    Rule,
+    Static,
+    Switch,
+)
+from textual.worker import Worker, get_current_worker
+
+from shelvr.categorizer import MLEngine
+from shelvr.config import Config
+from shelvr.downloader import ModelDownloader
+from shelvr.scanner import FileScanner, ScanResult
+from shelvr.utils import format_size, setup_logging, truncate_name
+
+
+class ConfirmDeleteScreen(ModalScreen[bool]):
+    """Modal confirmation screen before deleting files."""
+
+    CSS = """
+    ConfirmDeleteScreen {
+        align: center middle;
+    }
+    #dialog {
+        grid-size: 2;
+        grid-gutter: 1 2;
+        grid-rows: 1fr 3;
+        padding: 0 1;
+        width: 60;
+        height: 11;
+        border: thick $background 80%;
+        background: $surface;
+    }
+    #question {
+        column-span: 2;
+        height: 1fr;
+        width: 1fr;
+        content-align: center middle;
+    }
+    #dialog Button {
+        width: 100%;
+    }
+    """
+
+    def __init__(self, count: int, total_size: float, safe_mode: bool) -> None:
+        super().__init__()
+        self.count = count
+        self.total_size = total_size
+        self.safe_mode = safe_mode
+
+    def compose(self) -> ComposeResult:
+        mode = "Recycle Bin" if self.safe_mode else "PERMANENTLY"
+        with Container(id="dialog"):
+            yield Static(
+                f"Delete {self.count} files ({format_size(self.total_size)})?\n"
+                f"Mode: {mode}",
+                id="question",
+            )
+            yield Button("Cancel", variant="primary", id="cancel")
+            yield Button("Delete", variant="error", id="delete")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "delete":
+            self.dismiss(True)
+        else:
+            self.dismiss(False)
+
+
+class shelvrApp(App[None]):
+    """The main shelvr TUI application."""
+
+    CSS = """
+    Screen { background: #1e1e2e; }
+
+    #sidebar { 
+        width: 40%; 
+        border: solid rgb(203, 166, 247); 
+        background: #28283a; 
+        padding: 1; 
+    }
+
+    #main-panel { 
+        width: 60%; 
+        padding: 1; 
+    }
+
+    DataTable { 
+        height: 1fr; 
+        background: #0f0f1a; 
+        color: #cdd6f4; 
+    }
+
+    DataTable > .datatable--header { 
+        background: #cba6f7; 
+        color: #1e1e2e; 
+        text-style: bold; 
+    }
+
+    DataTable > .datatable--cursor { 
+        background: #313244; 
+    }
+
+    DataTable > .datatable--hover { 
+        background: #313244; 
+    }
+
+    Button { 
+        background: #89b4fa; 
+        color: #1e1e2e; 
+        width: auto; 
+        min-width: 16; 
+        margin: 1; 
+    }
+
+    Button:hover { background: #74c7ec; }
+
+    .danger { background: #f38ba8; }
+    .danger:hover { background: #eba0ac; }
+
+    .ml-btn { background: #cba6f7; color: #1e1e2e; }
+    .ml-btn:hover { background: #b4befe; }
+
+    .success { background: #a6e3a1; color: #1e1e2e; }
+
+    #brand-label { 
+        color: #f9e2af; 
+        text-style: bold; 
+        text-align: center; 
+        margin-bottom: 1; 
+    }
+
+    .highlight { 
+        color: #89b4fa; 
+        text-style: bold underline; 
+        margin-bottom: 1; 
+    }
+
+    .footer-brand { 
+        color: #a6adc8; 
+        text-style: italic; 
+        text-align: center;
+        margin-top: 1;
+    }
+
+    #stats-label { 
+        color: #cdd6f4; 
+        height: auto; 
+    }
+
+    #delete-list { 
+        color: #f38ba8; 
+        height: auto; 
+    }
+
+    #progress { 
+        margin-top: 1; 
+        display: none; 
+    }
+
+    #progress.visible { 
+        display: block; 
+    }
+
+    #filter-input { 
+        margin-bottom: 1; 
+    }
+
+    Switch { 
+        margin: 1 0; 
+    }
+
+    #empty-state {
+        color: #6c7086;
+        text-align: center;
+        text-style: italic;
+        height: 100%;
+        content-align: center middle;
+    }
+    """
+
+    BINDINGS: ClassVar[list[tuple[str, str, str]]] = [
+        ("q", "quit", "Quit"),
+        ("r", "scan", "Rescan"),
+        ("f", "focus_filter", "Filter"),
+    ]
+
+    scan_result: reactive[ScanResult | None] = reactive(None)
+    marked_for_deletion: reactive[list[str]] = reactive([])
+
+    def __init__(self, config: Config | None = None) -> None:
+        super().__init__()
+        self.config = config or Config.from_env()
+        self.logger = setup_logging(self.config.log_level)
+        self.scanner: FileScanner | None = None
+        self.ml_engine: MLEngine | None = None
+        self._current_filter: str = ""
+
+    def compose(self) -> ComposeResult:
+        yield Header(show_clock=True)
+        yield Container(
+            Label("📦 shelvr v3.2  |  The Intelligent File Butler", id="brand-label"),
+            Horizontal(
+                Container(
+                    Label("📂 INTELLIGENT SORTER", classes="highlight"),
+                    Input(placeholder="Filter by extension (e.g. .png)", id="filter-input"),
+                    Switch(
+                        value=self.config.safe_mode_default,
+                        label="🔒 Safe Mode (Recycle Bin)",
+                        id="safe-mode",
+                    ),
+                    Horizontal(
+                        Button("🔄 Scan", variant="primary", id="scan-btn"),
+                        Button("🧠 ML Auto-Sort", id="ml-btn", classes="ml-btn"),
+                    ),
+                    DataTable(id="file-table"),
+                    id="sidebar",
+                ),
+                Container(
+                    Label("📊 DASHBOARD", classes="highlight"),
+                    Static(id="stats-label", renderable="Welcome to shelvr! Press [b]Scan[/b] to begin."),
+                    Rule(),
+                    Label("🎯 Marked for Cleanup:", classes="highlight"),
+                    Static(id="delete-list", renderable="None"),
+                    Rule(),
+                    Horizontal(
+                        Button("📋 Select Old (>30d)", id="select-old-btn"),
+                        Button("🗑️ Delete Marked", variant="error", id="delete-btn", classes="danger"),
+                    ),
+                    ProgressBar(total=100, id="progress"),
+                    Label("🏷️ shelvr · Built with ❤️ by Samuel.K", classes="footer-brand"),
+                    id="main-panel",
+                ),
+            ),
+        )
+        yield Footer()
+
+    def on_mount(self) -> None:
+        """Initialize UI components."""
+        table = self.query_one("#file-table", DataTable)
+        table.add_columns("Name", "Size", "Modified", "Category")
+        table.cursor_type = "row"
+        table.zebra_stripes = True
+        table.fixed_columns = 1
+
+        # Initialize ML engine if models exist
+        model_path = self.config.models_dir / "shelvr_stacker.joblib"
+        if model_path.exists():
+            self.ml_engine = MLEngine(model_path, self.logger)
+
+    def action_scan(self) -> None:
+        """Keyboard shortcut to scan."""
+        self.run_scan(use_ml=False)
+
+    def action_focus_filter(self) -> None:
+        """Keyboard shortcut to focus filter input."""
+        self.query_one("#filter-input", Input).focus()
+
+    def run_scan(self, use_ml: bool = False) -> Worker[None]:
+        """Trigger an asynchronous scan."""
+        progress = self.query_one("#progress", ProgressBar)
+        progress.remove_class("visible")
+        progress.update(total=100, progress=0)
+        progress.add_class("visible")
+
+        self.query_one("#stats-label", Static).update("⏳ Scanning...")
+        return self.scan_folder(use_ml=use_ml)
+
+    async def scan_folder(self, use_ml: bool = False) -> None:
+        """Perform the actual scan in a worker thread."""
+        worker = get_current_worker()
+        progress = self.query_one("#progress", ProgressBar)
+
+        def update_progress(val: float) -> None:
+            if not worker.is_cancelled:
+                self.call_from_thread(progress.update, progress=val)
+
+        try:
+            if self.ml_engine is None and use_ml:
+                self.query_one("#stats-label", Static).update(
+                    "⚠️ ML models not found. Run standard scan or download models."
+                )
+                progress.remove_class("visible")
+                return
+
+            scanner = FileScanner(
+                target_path=self.config.target_path,
+                logger=self.logger,
+                ml_engine=self.ml_engine if use_ml else None,
+                enable_hashing=self.config.enable_hashing,
+            )
+            result = scanner.scan(
+                use_ml=use_ml,
+                progress_callback=update_progress,
+            )
+            self.scan_result = result
+            self.marked_for_deletion = []
+            self.refresh_table()
+            self.update_stats()
+
+            status = "🧠 ML scan complete!" if use_ml else "✅ Standard scan complete!"
+            self.query_one("#stats-label", Static).update(status)
+        except FileNotFoundError as exc:
+            self.query_one("#stats-label", Static).update(f"❌ {exc}")
+        except PermissionError as exc:
+            self.query_one("#stats-label", Static).update(f"❌ Permission denied: {exc}")
+        except Exception as exc:
+            self.logger.exception("Scan failed")
+            self.query_one("#stats-label", Static).update(f"❌ Scan failed: {exc}")
+        finally:
+            progress.remove_class("visible")
+
+    def watch_scan_result(self, result: ScanResult | None) -> None:
+        """React to scan result changes."""
+        if result is not None:
+            self.refresh_table()
+
+    def refresh_table(self) -> None:
+        """Refresh the DataTable with current scan results and filter."""
+        table = self.query_one("#file-table", DataTable)
+        table.clear()
+
+        if self.scan_result is None or not self.scan_result.files:
+            return
+
+        files = self.scan_result.files
+        if self._current_filter:
+            files = [f for f in files if self._current_filter.lower() in f.extension.lower()]
+
+        # Sort by modified date descending
+        files = sorted(files, key=lambda f: f.modified, reverse=True)
+
+        for file_info in files[:200]:  # Limit to 200 rows for performance
+            is_marked = file_info.path in self.marked_for_deletion
+            prefix = "✓ " if is_marked else "  "
+            table.add_row(
+                prefix + truncate_name(file_info.name, 28),
+                file_info.size_human,
+                file_info.modified.strftime("%Y-%m-%d %H:%M"),
+                file_info.category,
+                key=file_info.path,
+            )
+
+    def update_stats(self) -> None:
+        """Update the statistics panel."""
+        if self.scan_result is None or not self.scan_result.files:
+            self.query_one("#stats-label", Static).update("No files found.")
+            return
+
+        total_files = self.scan_result.total_files
+        total_size = self.scan_result.total_size_mb
+        categories: dict[str, int] = {}
+        for f in self.scan_result.files:
+            categories[f.category] = categories.get(f.category, 0) + 1
+
+        lines = [
+            f"📁 {total_files} files | 💾 {format_size(total_size)}",
+            "",
+            "📂 Top Categories:",
+        ]
+        for cat, count in sorted(categories.items(), key=lambda x: x[1], reverse=True)[:6]:
+            lines.append(f"  {cat}: {count}")
+
+        if self.scan_result.errors:
+            lines.append("")
+            lines.append(f"⚠️ {len(self.scan_result.errors)} errors (see log)")
+
+        self.query_one("#stats-label", Static).update("\n".join(lines))
+
+    def watch_marked_for_deletion(self, paths: list[str]) -> None:
+        """React to deletion list changes."""
+        delete_list = self.query_one("#delete-list", Static)
+        if not paths:
+            delete_list.update("None")
+            return
+
+        total_size = 0.0
+        if self.scan_result:
+            path_to_size = {f.path: f.size_mb for f in self.scan_result.files}
+            total_size = sum(path_to_size.get(p, 0) for p in paths)
+
+        lines = [f"✅ {len(paths)} files marked ({format_size(total_size)})"]
+        for p in paths[:5]:
+            lines.append(f"  • {Path(p).name}")
+        if len(paths) > 5:
+            lines.append(f"  ... and {len(paths) - 5} more")
+        delete_list.update("\n".join(lines))
+        self.refresh_table()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        """Toggle row selection for deletion."""
+        if event.row_key is None:
+            return
+        path = str(event.row_key.value)
+        if path in self.marked_for_deletion:
+            self.marked_for_deletion = [p for p in self.marked_for_deletion if p != path]
+        else:
+            self.marked_for_deletion = [*self.marked_for_deletion, path]
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Handle button presses."""
+        btn_id = event.button.id
+        if btn_id == "scan-btn":
+            self.run_scan(use_ml=False)
+        elif btn_id == "ml-btn":
+            self.run_scan(use_ml=True)
+        elif btn_id == "select-old-btn":
+            self.select_old_files()
+        elif btn_id == "delete-btn":
+            self.confirm_delete()
+
+    def select_old_files(self) -> None:
+        """Mark files older than 30 days for deletion."""
+        if self.scan_result is None:
+            self.query_one("#delete-list", Static).update("⚠️ No scan data. Run Scan first.")
+            return
+
+        cutoff = datetime.now() - timedelta(days=30)
+        old_paths = [f.path for f in self.scan_result.files if f.modified < cutoff]
+        self.marked_for_deletion = old_paths
+
+    def confirm_delete(self) -> None:
+        """Show confirmation modal before deleting."""
+        if not self.marked_for_deletion:
+            self.query_one("#delete-list", Static).update("⚠️ No files selected.")
+            return
+
+        safe_mode = self.query_one("#safe-mode", Switch).value
+        total_size = 0.0
+        if self.scan_result:
+            path_to_size = {f.path: f.size_mb for f in self.scan_result.files}
+            total_size = sum(path_to_size.get(p, 0) for p in self.marked_for_deletion)
+
+        def handle_confirm(confirmed: bool | None) -> None:
+            if confirmed:
+                self.execute_delete(safe_mode)
+
+        self.push_screen(
+            ConfirmDeleteScreen(len(self.marked_for_deletion), total_size, safe_mode),
+            handle_confirm,
+        )
+
+    def execute_delete(self, safe_mode: bool) -> None:
+        """Execute the actual file deletion."""
+        from send2trash import send2trash
+
+        success = 0
+        failed = 0
+        failed_names: list[str] = []
+
+        for path in self.marked_for_deletion:
+            try:
+                if safe_mode:
+                    send2trash(path)
+                else:
+                    os.remove(path)
+                success += 1
+            except Exception as exc:
+                self.logger.warning("Failed to delete %s: %s", path, exc)
+                failed += 1
+                failed_names.append(Path(path).name)
+
+        status = f"✅ {success} deleted"
+        if failed:
+            status += f" | ❌ {failed} failed"
+            if failed <= 3:
+                status += f" ({', '.join(failed_names)})"
+
+        self.query_one("#delete-list", Static).update(status)
+        self.marked_for_deletion = []
+        self.run_scan(use_ml=False)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Handle filter input."""
+        self._current_filter = event.value
+        self.refresh_table()
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse command-line arguments."""
+    parser = argparse.ArgumentParser(
+        prog="shelvr",
+        description="The Intelligent File Butler — AI-powered file organizer",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Environment Variables:
+  SHELVR_PATH         Target directory to scan (default: ~/Downloads)
+  SHELVR_SAFE_MODE    Default safe mode (default: true)
+  SHELVR_LOG_LEVEL    Logging level (default: INFO)
+  SHELVR_HASHING      Enable file hashing (default: false)
+        """,
+    )
+
+    parser.add_argument(
+        "--kaggle",
+        action="store_true",
+        help="Prefer Kaggle over GitHub Releases for model download",
+    )
+    parser.add_argument(
+        "--path",
+        type=Path,
+        help="Directory to scan (overrides SHELVR_PATH)",
+    )
+    parser.add_argument(
+        "--download-models",
+        action="store_true",
+        help="Download ML models from GitHub Releases and exit",
+    )
+    parser.add_argument(
+        "--ml",
+        action="store_true",
+        help="Use ML categorization on startup",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version="%(prog)s 3.2.0",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Application entry point."""
+    args = parse_args(argv)
+    config = Config.from_env()
+
+    if args.path:
+        # Override with CLI argument
+        object.__setattr__(config, "target_path", args.path.expanduser())
+
+    logger = setup_logging(config.log_level)
+    logger.info("shelvr v3.2.0 starting...")
+    logger.info("Target: %s", config.target_path)
+
+    if args.download_models:
+        logger.info("Downloading ML models...")
+        downloader = ModelDownloader(
+            base_url=config.github_release_url,
+            models_dir=config.models_dir,
+            logger=logger,
+        )
+        if downloader.ensure_models():
+            logger.info("All models ready in %s", config.models_dir)
+            return 0
+        logger.error("Some models could not be downloaded")
+        return 1
+
+    app = shelvrApp(config=config)
+    app.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
