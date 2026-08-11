@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from textual.app import App, ComposeResult
-from textual.containers import Container, Horizontal, Vertical
+from textual.containers import Container, Horizontal
 from textual.reactive import reactive
 from textual.screen import ModalScreen
 from textual.widgets import (
@@ -86,50 +86,50 @@ class ConfirmDeleteScreen(ModalScreen[bool]):
             self.dismiss(False)
 
 
-class shelvrApp(App[None]):
+class ShelvrApp(App[None]):
     """The main shelvr TUI application."""
 
     CSS = """
     Screen { background: #1e1e2e; }
 
-    #sidebar { 
-        width: 40%; 
-        border: solid rgb(203, 166, 247); 
-        background: #28283a; 
-        padding: 1; 
+    #sidebar {
+        width: 40%;
+        border: solid rgb(203, 166, 247);
+        background: #28283a;
+        padding: 1;
     }
 
-    #main-panel { 
-        width: 60%; 
-        padding: 1; 
+    #main-panel {
+        width: 60%;
+        padding: 1;
     }
 
-    DataTable { 
-        height: 1fr; 
-        background: #0f0f1a; 
-        color: #cdd6f4; 
+    DataTable {
+        height: 1fr;
+        background: #0f0f1a;
+        color: #cdd6f4;
     }
 
-    DataTable > .datatable--header { 
-        background: #cba6f7; 
-        color: #1e1e2e; 
-        text-style: bold; 
+    DataTable > .datatable--header {
+        background: #cba6f7;
+        color: #1e1e2e;
+        text-style: bold;
     }
 
-    DataTable > .datatable--cursor { 
-        background: #313244; 
+    DataTable > .datatable--cursor {
+        background: #313244;
     }
 
-    DataTable > .datatable--hover { 
-        background: #313244; 
+    DataTable > .datatable--hover {
+        background: #313244;
     }
 
-    Button { 
-        background: #89b4fa; 
-        color: #1e1e2e; 
-        width: auto; 
-        min-width: 16; 
-        margin: 1; 
+    Button {
+        background: #89b4fa;
+        color: #1e1e2e;
+        width: auto;
+        min-width: 16;
+        margin: 1;
     }
 
     Button:hover { background: #74c7ec; }
@@ -142,51 +142,50 @@ class shelvrApp(App[None]):
 
     .success { background: #a6e3a1; color: #1e1e2e; }
 
-    #brand-label { 
-        color: #f9e2af; 
-        text-style: bold; 
-        text-align: center; 
-        margin-bottom: 1; 
+    #brand-label {
+        color: #f9e2af;
+        text-style: bold;
+        text-align: center;
+        margin-bottom: 1;
     }
 
-    .highlight { 
-        color: #89b4fa; 
-        text-style: bold underline; 
-        margin-bottom: 1; 
+    .highlight {
+        color: #89b4fa;
+        text-style: bold underline;
+        margin-bottom: 1;
     }
 
-    .footer-brand { 
-        color: #a6adc8; 
-        text-style: italic; 
+       .footer-brand {
+        color: #a6adc8;
+        text-style: italic;
         text-align: center;
         margin-top: 1;
     }
 
-    #stats-label { 
-        color: #cdd6f4; 
-        height: auto; 
+    #stats-label {
+        color: #cdd6f4;
+        height: auto;
+    }
+    #delete-list {
+        color: #f38ba8;
+        height: auto;
     }
 
-    #delete-list { 
-        color: #f38ba8; 
-        height: auto; 
+    #progress {
+        margin-top: 1;
+        display: none;
     }
 
-    #progress { 
-        margin-top: 1; 
-        display: none; 
+    #progress.visible {
+        display: block;
     }
 
-    #progress.visible { 
-        display: block; 
+    #filter-input {
+        margin-bottom: 1;
     }
 
-    #filter-input { 
-        margin-bottom: 1; 
-    }
-
-    Switch { 
-        margin: 1 0; 
+    Switch {
+        margin: 1 0;
     }
 
     #empty-state {
@@ -283,10 +282,10 @@ class shelvrApp(App[None]):
         progress.add_class("visible")
 
         self.query_one("#stats-label", Static).update("⏳ Scanning...")
-        return self.scan_folder(use_ml=use_ml)
+        return self.run_worker(self._scan_folder(use_ml=use_ml), name="scan_folder")
 
-    async def scan_folder(self, use_ml: bool = False) -> None:
-        """Perform the actual scan in a worker thread."""
+    async def _scan_folder(self, use_ml: bool = False) -> None:
+        """Perform the actual scan in a background worker."""
         worker = get_current_worker()
         progress = self.query_one("#progress", ProgressBar)
 
@@ -461,7 +460,13 @@ class shelvrApp(App[None]):
 
     def execute_delete(self, safe_mode: bool) -> None:
         """Execute the actual file deletion."""
-        from send2trash import send2trash
+        try:
+            from send2trash import send2trash
+        except ImportError:
+            self.query_one("#delete-list", Static).update(
+                "❌ send2trash not installed. Run: pip install send2trash"
+            )
+            return
 
         success = 0
         failed = 0
@@ -474,7 +479,7 @@ class shelvrApp(App[None]):
                 else:
                     os.remove(path)
                 success += 1
-            except Exception as exc:
+            except OSError as exc:
                 self.logger.warning("Failed to delete %s: %s", path, exc)
                 failed += 1
                 failed_names.append(Path(path).name)
@@ -544,7 +549,9 @@ def main(argv: list[str] | None = None) -> int:
     config = Config.from_env()
 
     if args.path:
-        # Override with CLI argument
+        # If Config is a frozen dataclass, prefer:
+        #   from dataclasses import replace
+        #   config = replace(config, target_path=args.path.expanduser())
         object.__setattr__(config, "target_path", args.path.expanduser())
 
     logger = setup_logging(config.log_level)
@@ -564,7 +571,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Some models could not be downloaded")
         return 1
 
-    app = shelvrApp(config=config)
+    app = ShelvrApp(config=config)
     app.run()
     return 0
 
