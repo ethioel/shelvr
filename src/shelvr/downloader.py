@@ -58,8 +58,9 @@ class ModelDownloader:
     def _download_from_kaggle(self) -> bool:
         """Download all models from Kaggle dataset."""
         try:
-            import kagglehub
             import shutil
+
+            import kagglehub
         except ImportError:
             self.logger.error("kagglehub not installed. Run: pip install kagglehub")
             return False
