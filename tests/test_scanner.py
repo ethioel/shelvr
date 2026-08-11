@@ -54,7 +54,13 @@ class TestFileScanner:
 
         assert len(df) == 3
         assert list(df.columns) == [
-            "name", "path", "size_mb", "modified", "extension", "category", "hash"
+            "name",
+            "path",
+            "size_mb",
+            "modified",
+            "extension",
+            "category",
+            "hash",
         ]
 
     def test_file_info_properties(self, temp_dir: Path, logger: logging.Logger) -> None:

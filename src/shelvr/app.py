@@ -72,8 +72,7 @@ class ConfirmDeleteScreen(ModalScreen[bool]):
         mode = "Recycle Bin" if self.safe_mode else "PERMANENTLY"
         with Container(id="dialog"):
             yield Static(
-                f"Delete {self.count} files ({format_size(self.total_size)})?\n"
-                f"Mode: {mode}",
+                f"Delete {self.count} files ({format_size(self.total_size)})?\nMode: {mode}",
                 id="question",
             )
             yield Button("Cancel", variant="primary", id="cancel")
@@ -236,14 +235,19 @@ class ShelvrApp(App[None]):
                 ),
                 Container(
                     Label("📊 DASHBOARD", classes="highlight"),
-                    Static(id="stats-label", renderable="Welcome to shelvr! Press [b]Scan[/b] to begin."),
+                    Static(
+                        id="stats-label",
+                        renderable="Welcome to shelvr! Press [b]Scan[/b] to begin.",
+                    ),
                     Rule(),
                     Label("🎯 Marked for Cleanup:", classes="highlight"),
                     Static(id="delete-list", renderable="None"),
                     Rule(),
                     Horizontal(
                         Button("📋 Select Old (>30d)", id="select-old-btn"),
-                        Button("🗑️ Delete Marked", variant="error", id="delete-btn", classes="danger"),
+                        Button(
+                            "🗑️ Delete Marked", variant="error", id="delete-btn", classes="danger"
+                        ),
                     ),
                     ProgressBar(total=100, id="progress"),
                     Label("🏷️ shelvr · Built with ❤️ by Samuel.K", classes="footer-brand"),

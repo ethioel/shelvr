@@ -67,7 +67,9 @@ class ModelDownloader:
 
         try:
             self.logger.info("Downloading from Kaggle dataset...")
-            dataset_path = kagglehub.dataset_download("https://www.kaggle.com/datasets/ethioel/shelvr-ensemble-model")
+            dataset_path = kagglehub.dataset_download(
+                "https://www.kaggle.com/datasets/ethioel/shelvr-ensemble-model"
+            )
             src_path = Path(dataset_path)
 
             success = True
