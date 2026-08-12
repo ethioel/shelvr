@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from logging import Logger
     from pathlib import Path
 
+
 @dataclass
 class FileInfo:
     """Structured information about a scanned file."""
