@@ -61,7 +61,6 @@ Changelog = "https://github.com/ethioel/shelvr/blob/main/CHANGELOG.md"
 packages = ["src/shelvr"]
 
 [tool.mypy]
-python_version = "3.10"
 strict = true
 warn_return_any = true
 warn_unused_ignores = true
