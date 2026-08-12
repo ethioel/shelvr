@@ -73,6 +73,8 @@ module = [
     "send2trash",
     "pandas",
     "shelvr_inference",
+    "joblib",
+    "numpy",
 ]
 ignore_missing_imports = true
 
