@@ -346,7 +346,7 @@ class ShelvrEngine:
         pruned_array = full_array[self.selected_indices]
 
         # Return as (1, K) for scaler
-        return cast(np.ndarray, pruned_array.reshape(1, -1))
+        return cast("np.ndarray", pruned_array.reshape(1, -1))
 
     def predict(self, filepath: str) -> str:
         """
