@@ -160,7 +160,7 @@ class MLEngine:
             core_path = Path(__file__).parent / "core"
             if core_path.exists() and str(core_path) not in sys.path:
                 sys.path.insert(0, str(core_path))
-            from shelvr_inference import ShelvrEngine  # type: ignore[import-not-found]
+            from shelvr_inference import ShelvrEngine
 
             self._engine = ShelvrEngine(model_path=str(self.model_path))
             self.logger.info("ML engine loaded successfully")
@@ -174,7 +174,7 @@ class MLEngine:
 
     def predict(self, file_path: str) -> Category:
         """Predict category using ML, fallback to extension-based."""
-        if not self.is_available:
+        if self._engine is None:
             return categorize_by_extension(Path(file_path).suffix)
         try:
             pred = self._engine.predict(file_path)
