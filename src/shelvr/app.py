@@ -216,7 +216,7 @@ class ShelvrApp(App[None]):
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         yield Container(
-            Label("📦 shelvr v3.2  |  The Intelligent File Butler", id="brand-label"),
+            Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label"),
             Horizontal(
                 Container(
                     Label("📂 INTELLIGENT SORTER", classes="highlight"),
