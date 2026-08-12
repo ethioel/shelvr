@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from logging import Logger
@@ -146,7 +146,7 @@ class MLEngine:
 
     model_path: Path
     logger: Logger
-    _engine: object | None = None
+    _engine: Any | None = None
 
     def __post_init__(self) -> None:
         """Lazy-load the inference engine."""
@@ -160,9 +160,9 @@ class MLEngine:
             core_path = Path(__file__).parent / "core"
             if core_path.exists() and str(core_path) not in sys.path:
                 sys.path.insert(0, str(core_path))
-            from shelvr_inference import shelvrEngine
+            from shelvr_inference import ShelvrEngine  # type: ignore[import-not-found]
 
-            self._engine = shelvrEngine(model_path=str(self.model_path))
+            self._engine = ShelvrEngine(model_path=str(self.model_path))
             self.logger.info("ML engine loaded successfully")
         except Exception as exc:
             self.logger.warning("Failed to load ML engine: %s", exc)
