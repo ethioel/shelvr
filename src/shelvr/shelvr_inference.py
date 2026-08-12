@@ -3,13 +3,15 @@
 # Copyright (c) 2026 Samuel.K. All Rights Reserved.
 # This file contains trade secrets. Obfuscate before distribution.
 
+import time
+from pathlib import Path
+
 import joblib
 import numpy as np
 import pandas as pd
-from pathlib import Path
-import time
 
-class shelvrEngine:
+
+class ShelvrEngine:
     def __init__(self, model_path='./models/shelvr_stacker.joblib'):
         """
         Load the pruned model artifacts.
@@ -173,19 +175,19 @@ class shelvrEngine:
         Predict the category (string) for a single file.
         """
         # 1. Extract pruned features
-        X_pruned = self._extract_features_from_path(filepath)
+        x_pruned = self._extract_features_from_path(filepath)
 
         # 2. Scale
-        X_scaled = self.scaler.transform(X_pruned)
+        x_scaled = self.scaler.transform(x_pruned)
 
         # 3. Get K‑Means cluster
-        cluster = self.kmeans.predict(X_scaled)
+        cluster = self.kmeans.predict(x_scaled)
 
         # 4. Combine features (pruned + cluster)
-        X_final = np.column_stack((X_scaled, cluster))
+        x_final = np.column_stack((x_scaled, cluster))
 
         # 5. Predict
-        pred_encoded = self.model.predict(X_final)[0]
+        pred_encoded = self.model.predict(x_final)[0]
 
         # 6. Decode to original category name
         return self.le.inverse_transform([pred_encoded])[0]
