@@ -1,10 +1,11 @@
 # shelvr_inference.py
-# shelvr - Proprietary Inference Engine (v4.0)
+# shelvr - Proprietary Inference Engine (v2.0)
 # Copyright (c) 2026 Samuel.K. All Rights Reserved.
 # This file contains trade secrets. Obfuscate before distribution.
 
 import time
 from pathlib import Path
+from typing import cast
 
 import joblib
 import numpy as np
@@ -12,7 +13,7 @@ import pandas as pd
 
 
 class ShelvrEngine:
-    def __init__(self, model_path="./models/shelvr_stacker.joblib"):
+    def __init__(self, model_path: str = "./models/shelvr_stacker.joblib") -> None:
         """
         Load the pruned model artifacts.
         Expects the following files in ./models/:
@@ -155,7 +156,7 @@ class ShelvrEngine:
             ".zst",
         ]
 
-    def _calculate_shannon_entropy(self, filepath: str, sample_size=4096) -> float:
+    def _calculate_shannon_entropy(self, filepath: str, sample_size: int = 4096) -> float:
         """
         Read the first `sample_size` bytes of a file and compute Shannon entropy (0-1).
         Returns 0.85 as fallback for unreadable files (assumed high entropy).
@@ -169,7 +170,7 @@ class ShelvrEngine:
             counts = np.bincount(freq, minlength=256)
             probs = counts / len(data)
             entropy = -np.sum(probs * np.log2(probs + 1e-12))
-            return min(entropy / 8.0, 1.0)
+            return float(min(entropy / 8.0, 1.0))
         except (PermissionError, FileNotFoundError, OSError):
             return 0.85
 
@@ -345,7 +346,7 @@ class ShelvrEngine:
         pruned_array = full_array[self.selected_indices]
 
         # Return as (1, K) for scaler
-        return pruned_array.reshape(1, -1)
+        return cast(np.ndarray, pruned_array.reshape(1, -1))
 
     def predict(self, filepath: str) -> str:
         """
@@ -367,4 +368,4 @@ class ShelvrEngine:
         pred_encoded = self.model.predict(x_final)[0]
 
         # 6. Decode to original category name
-        return self.le.inverse_transform([pred_encoded])[0]
+        return str(self.le.inverse_transform([pred_encoded])[0])
