@@ -5,7 +5,7 @@
 
 import time
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import joblib
 import numpy as np
@@ -184,7 +184,7 @@ class ShelvrEngine:
         except ValueError:
             return 0
 
-    def _extract_features_from_path(self, filepath: str) -> np.ndarray:
+    def _extract_features_from_path(self, filepath: str) -> np.ndarray[Any, Any]:
         """
         Extract all 25 features from a file, then prune to the selected indices.
         Returns a numpy array of shape (1, K) where K = len(selected_indices).
@@ -346,7 +346,7 @@ class ShelvrEngine:
         pruned_array = full_array[self.selected_indices]
 
         # Return as (1, K) for scaler
-        return cast("np.ndarray", pruned_array.reshape(1, -1))
+        return cast("np.ndarray[Any, Any]", pruned_array.reshape(1, -1))
 
     def predict(self, filepath: str) -> str:
         """
