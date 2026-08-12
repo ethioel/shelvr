@@ -7,7 +7,6 @@ import os
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import ClassVar
 
 from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal
@@ -154,7 +153,7 @@ class ShelvrApp(App[None]):
         margin-bottom: 1;
     }
 
-       .footer-brand {
+    .footer-brand {
         color: #a6adc8;
         text-style: italic;
         text-align: center;
@@ -165,6 +164,7 @@ class ShelvrApp(App[None]):
         color: #cdd6f4;
         height: auto;
     }
+
     #delete-list {
         color: #f38ba8;
         height: auto;
@@ -196,7 +196,7 @@ class ShelvrApp(App[None]):
     }
     """
 
-    BINDINGS: ClassVar[list[tuple[str, str, str]]] = [
+    BINDINGS = [
         ("q", "quit", "Quit"),
         ("r", "scan", "Rescan"),
         ("f", "focus_filter", "Filter"),
@@ -221,9 +221,9 @@ class ShelvrApp(App[None]):
                 Container(
                     Label("📂 INTELLIGENT SORTER", classes="highlight"),
                     Input(placeholder="Filter by extension (e.g. .png)", id="filter-input"),
+                    Label("🔒 Safe Mode (Recycle Bin)"),
                     Switch(
                         value=self.config.safe_mode_default,
-                        label="🔒 Safe Mode (Recycle Bin)",
                         id="safe-mode",
                     ),
                     Horizontal(
@@ -236,12 +236,12 @@ class ShelvrApp(App[None]):
                 Container(
                     Label("📊 DASHBOARD", classes="highlight"),
                     Static(
+                        "Welcome to shelvr! Press [b]Scan[/b] to begin.",
                         id="stats-label",
-                        renderable="Welcome to shelvr! Press [b]Scan[/b] to begin.",
                     ),
                     Rule(),
                     Label("🎯 Marked for Cleanup:", classes="highlight"),
-                    Static(id="delete-list", renderable="None"),
+                    Static("None", id="delete-list"),
                     Rule(),
                     Horizontal(
                         Button("📋 Select Old (>30d)", id="select-old-btn"),
