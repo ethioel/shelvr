@@ -553,13 +553,10 @@ def main(argv: list[str] | None = None) -> int:
     config = Config.from_env()
 
     if args.path:
-        # If Config is a frozen dataclass, prefer:
-        #   from dataclasses import replace
-        #   config = replace(config, target_path=args.path.expanduser())
         object.__setattr__(config, "target_path", args.path.expanduser())
 
     logger = setup_logging(config.log_level)
-    logger.info("shelvr v3.2.0 starting...")
+    logger.info("shelvr v2.0 starting...")
     logger.info("Target: %s", config.target_path)
 
     if args.download_models:
