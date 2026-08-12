@@ -28,9 +28,7 @@ class Config:
         models_dir.mkdir(parents=True, exist_ok=True)
 
         return cls(
-            target_path=Path(
-                os.getenv("SHELVR_PATH", str(Path.home() / "Downloads"))
-            ).expanduser(),
+            target_path=Path(os.getenv("SHELVR_PATH", str(Path.home() / "Downloads"))).expanduser(),
             models_dir=models_dir,
             enable_hashing=os.getenv("SHELVR_HASHING", "false").lower() == "true",
             safe_mode_default=os.getenv("SHELVR_SAFE_MODE", "true").lower() == "true",
