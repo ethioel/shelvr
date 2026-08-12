@@ -160,7 +160,7 @@ class MLEngine:
             core_path = Path(__file__).parent / "core"
             if core_path.exists() and str(core_path) not in sys.path:
                 sys.path.insert(0, str(core_path))
-            from shelvr_inference import ShelvrEngine
+            from shelvr_inference import ShelvrEngine  # type: ignore[import-not-found]
 
             self._engine = ShelvrEngine(model_path=str(self.model_path))
             self.logger.info("ML engine loaded successfully")
