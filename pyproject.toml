@@ -75,6 +75,7 @@ module = [
     "shelvr_inference",
 ]
 ignore_missing_imports = true
+
 [tool.ruff]
 target-version = "py310"
 line-length = 100
@@ -96,13 +97,6 @@ ignore = ["E501"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
-
-[tool.mypy]
-python_version = "3.10"
-strict = true
-warn_return_any = true
-warn_unused_ignores = true
-show_error_codes = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
