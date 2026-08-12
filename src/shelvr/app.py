@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 from textual.app import App, ComposeResult
@@ -286,7 +287,10 @@ class ShelvrApp(App[None]):
         progress.add_class("visible")
 
         self.query_one("#stats-label", Static).update("⏳ Scanning...")
-        return self.run_worker(self._scan_folder, use_ml=use_ml, name="scan_folder")
+        return self.run_worker(
+            partial(self._scan_folder, use_ml=use_ml),
+            name="scan_folder",
+        )
 
     def _scan_folder(self, use_ml: bool = False) -> None:
         """Perform the actual scan in a background worker thread."""
