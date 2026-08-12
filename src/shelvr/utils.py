@@ -23,8 +23,6 @@ def setup_logging(level: str = "INFO") -> logging.Logger:
 
 def format_size(size_mb: float) -> str:
     """Format size in human-readable form."""
-    if size_mb <= 0:
-        return "0 KB"
     if size_mb < 1.0:
         return f"{max(1, round(size_mb * 1024)):.0f} KB"
     if size_mb < 1024.0:
