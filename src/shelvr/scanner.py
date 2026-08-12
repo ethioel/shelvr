@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -13,7 +14,6 @@ from shelvr.categorizer import MLEngine, categorize_by_extension
 from shelvr.utils import format_size
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from logging import Logger
     from pathlib import Path
 
