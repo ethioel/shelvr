@@ -1,5 +1,11 @@
 @echo off
 title shelvr - Made by Samuel.K
 cd /d "%~dp0"
-start /min pythonw shelvr_app.py
-exit
+
+:: Run the installed shelvr package
+python -m shelvr
+
+:: Or if you pip-installed it, just use:
+:: shelvr
+
+pause
