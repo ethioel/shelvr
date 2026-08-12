@@ -2,10 +2,10 @@
 title shelvr - Made by Samuel.K
 cd /d "%~dp0"
 
-:: Run the installed shelvr package
-python -m shelvr
+:: Tell Python where the src/ folder is
+set PYTHONPATH=%~dp0src
 
-:: Or if you pip-installed it, just use:
-:: shelvr
+:: Run the module
+python -m shelvr
 
 pause
