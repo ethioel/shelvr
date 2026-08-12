@@ -286,23 +286,32 @@ class ShelvrApp(App[None]):
         progress.add_class("visible")
 
         self.query_one("#stats-label", Static).update("⏳ Scanning...")
-        return self.run_worker(self._scan_folder(use_ml=use_ml), name="scan_folder")
+        return self.run_worker(self._scan_folder, use_ml=use_ml, name="scan_folder")
 
-    async def _scan_folder(self, use_ml: bool = False) -> None:
-        """Perform the actual scan in a background worker."""
+    def _scan_folder(self, use_ml: bool = False) -> None:
+        """Perform the actual scan in a background worker thread."""
         worker = get_current_worker()
-        progress = self.query_one("#progress", ProgressBar)
 
         def update_progress(val: float) -> None:
             if not worker.is_cancelled:
-                self.call_from_thread(progress.update, progress=val)
+                self.call_from_thread(
+                    lambda v=val: self.query_one("#progress", ProgressBar).update(progress=v)
+                )
+
+        def set_status(msg: str) -> None:
+            self.call_from_thread(
+                lambda: self.query_one("#stats-label", Static).update(msg)
+            )
+
+        def hide_progress() -> None:
+            self.call_from_thread(
+                lambda: self.query_one("#progress", ProgressBar).remove_class("visible")
+            )
 
         try:
             if self.ml_engine is None and use_ml:
-                self.query_one("#stats-label", Static).update(
-                    "⚠️ ML models not found. Run standard scan or download models."
-                )
-                progress.remove_class("visible")
+                set_status("⚠️ ML models not found. Run standard scan or download models.")
+                hide_progress()
                 return
 
             scanner = FileScanner(
@@ -315,22 +324,25 @@ class ShelvrApp(App[None]):
                 use_ml=use_ml,
                 progress_callback=update_progress,
             )
-            self.scan_result = result
-            self.marked_for_deletion = []
-            self.refresh_table()
-            self.update_stats()
+
+            # Apply reactive state on the main thread
+            def apply_result() -> None:
+                self.scan_result = result
+                self.marked_for_deletion = []
+
+            self.call_from_thread(apply_result)
 
             status = "🧠 ML scan complete!" if use_ml else "✅ Standard scan complete!"
-            self.query_one("#stats-label", Static).update(status)
+            set_status(status)
         except FileNotFoundError as exc:
-            self.query_one("#stats-label", Static).update(f"❌ {exc}")
+            set_status(f"❌ {exc}")
         except PermissionError as exc:
-            self.query_one("#stats-label", Static).update(f"❌ Permission denied: {exc}")
+            set_status(f"❌ Permission denied: {exc}")
         except Exception as exc:
             self.logger.exception("Scan failed")
-            self.query_one("#stats-label", Static).update(f"❌ Scan failed: {exc}")
+            set_status(f"❌ Scan failed: {exc}")
         finally:
-            progress.remove_class("visible")
+            hide_progress()
 
     def watch_scan_result(self, result: ScanResult | None) -> None:
         """React to scan result changes."""
