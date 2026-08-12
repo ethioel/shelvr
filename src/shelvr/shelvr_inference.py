@@ -12,7 +12,7 @@ import pandas as pd
 
 
 class ShelvrEngine:
-    def __init__(self, model_path='./models/shelvr_stacker.joblib'):
+    def __init__(self, model_path="./models/shelvr_stacker.joblib"):
         """
         Load the pruned model artifacts.
         Expects the following files in ./models/:
@@ -24,27 +24,135 @@ class ShelvrEngine:
         """
         self.model = joblib.load(model_path)
         model_dir = Path(model_path).parent
-        self.scaler = joblib.load(model_dir / 'shelvr_scaler.joblib')
-        self.kmeans = joblib.load(model_dir / 'shelvr_kmeans.joblib')
-        self.le = joblib.load(model_dir / 'shelvr_label_encoder.joblib')
-        self.selected_indices = np.load(model_dir / 'selected_feature_indices.npy')
+        self.scaler = joblib.load(model_dir / "shelvr_scaler.joblib")
+        self.kmeans = joblib.load(model_dir / "shelvr_kmeans.joblib")
+        self.le = joblib.load(model_dir / "shelvr_label_encoder.joblib")
+        self.selected_indices = np.load(model_dir / "selected_feature_indices.npy")
 
         # Full extension list used during training (hardcoded for encoding)
         self.ext_categories = [
-            '.3gp', '.7z', '.aac', '.ai', '.alac', '.app', '.arj', '.avi', '.azw',
-            '.bat', '.bin', '.bmp', '.bz2', '.c', '.cab', '.cfg', '.cmd', '.conf',
-            '.cpp', '.cs', '.csv', '.dart', '.deb', '.debug', '.dll', '.dmg', '.doc',
-            '.docx', '.eps', '.err', '.exe', '.fb2', '.flac', '.flv', '.gif', '.go',
-            '.groovy', '.gz', '.html', '.ico', '.ini', '.iso', '.java', '.jpeg',
-            '.jpg', '.js', '.json', '.key', '.kt', '.lit', '.log', '.lua', '.lz',
-            '.m', '.m4a', '.m4v', '.md', '.mkv', '.mobi', '.mov', '.mp3', '.mp4',
-            '.mpg', '.mpeg', '.msi', '.odf', '.odp', '.ods', '.odt', '.ogg', '.opus',
-            '.out', '.pages', '.pdf', '.php', '.pl', '.plist', '.png', '.pps', '.ppt',
-            '.pptx', '.prc', '.properties', '.py', '.rar', '.raw', '.rb', '.rpm',
-            '.rs', '.rtf', '.scala', '.sh', '.so', '.sql', '.svg', '.swift', '.tar',
-            '.tar.gz', '.tgz', '.tif', '.tiff', '.tmp', '.toml', '.trace', '.ts',
-            '.tsv', '.txt', '.wav', '.webm', '.webp', '.wma', '.wmv', '.wpd', '.wps',
-            '.xls', '.xlsx', '.xml', '.xz', '.yaml', '.yml', '.zip', '.zst'
+            ".3gp",
+            ".7z",
+            ".aac",
+            ".ai",
+            ".alac",
+            ".app",
+            ".arj",
+            ".avi",
+            ".azw",
+            ".bat",
+            ".bin",
+            ".bmp",
+            ".bz2",
+            ".c",
+            ".cab",
+            ".cfg",
+            ".cmd",
+            ".conf",
+            ".cpp",
+            ".cs",
+            ".csv",
+            ".dart",
+            ".deb",
+            ".debug",
+            ".dll",
+            ".dmg",
+            ".doc",
+            ".docx",
+            ".eps",
+            ".err",
+            ".exe",
+            ".fb2",
+            ".flac",
+            ".flv",
+            ".gif",
+            ".go",
+            ".groovy",
+            ".gz",
+            ".html",
+            ".ico",
+            ".ini",
+            ".iso",
+            ".java",
+            ".jpeg",
+            ".jpg",
+            ".js",
+            ".json",
+            ".key",
+            ".kt",
+            ".lit",
+            ".log",
+            ".lua",
+            ".lz",
+            ".m",
+            ".m4a",
+            ".m4v",
+            ".md",
+            ".mkv",
+            ".mobi",
+            ".mov",
+            ".mp3",
+            ".mp4",
+            ".mpg",
+            ".mpeg",
+            ".msi",
+            ".odf",
+            ".odp",
+            ".ods",
+            ".odt",
+            ".ogg",
+            ".opus",
+            ".out",
+            ".pages",
+            ".pdf",
+            ".php",
+            ".pl",
+            ".plist",
+            ".png",
+            ".pps",
+            ".ppt",
+            ".pptx",
+            ".prc",
+            ".properties",
+            ".py",
+            ".rar",
+            ".raw",
+            ".rb",
+            ".rpm",
+            ".rs",
+            ".rtf",
+            ".scala",
+            ".sh",
+            ".so",
+            ".sql",
+            ".svg",
+            ".swift",
+            ".tar",
+            ".tar.gz",
+            ".tgz",
+            ".tif",
+            ".tiff",
+            ".tmp",
+            ".toml",
+            ".trace",
+            ".ts",
+            ".tsv",
+            ".txt",
+            ".wav",
+            ".webm",
+            ".webp",
+            ".wma",
+            ".wmv",
+            ".wpd",
+            ".wps",
+            ".xls",
+            ".xlsx",
+            ".xml",
+            ".xz",
+            ".yaml",
+            ".yml",
+            ".zip",
+            ".zst",
         ]
 
     def _calculate_shannon_entropy(self, filepath: str, sample_size=4096) -> float:
@@ -53,7 +161,7 @@ class ShelvrEngine:
         Returns 0.85 as fallback for unreadable files (assumed high entropy).
         """
         try:
-            with open(filepath, 'rb') as f:
+            with open(filepath, "rb") as f:
                 data = f.read(sample_size)
             if not data:
                 return 0.0
@@ -86,7 +194,7 @@ class ShelvrEngine:
         stat = p.stat() if p.exists() else None
         size_kb = stat.st_size / 1024.0 if stat else 100.0
         mod_time = stat.st_mtime if stat else time.time()
-        dt = pd.Timestamp(mod_time, unit='s')
+        dt = pd.Timestamp(mod_time, unit="s")
 
         # ---- REAL ENTROPY (the secret sauce) ----
         entropy = self._calculate_shannon_entropy(filepath)
@@ -94,11 +202,11 @@ class ShelvrEngine:
         # ---- FILENAME ANALYSIS ----
         name_len = len(filename)
         num_digits = sum(c.isdigit() for c in filename)
-        num_underscores = filename.count('_')
-        num_dots = max(0, filename.count('.') - 1)   # exclude the main extension dot
-        word_count = len(filename.replace('_', ' ').replace('.', ' ').replace('-', ' ').split())
+        num_underscores = filename.count("_")
+        num_dots = max(0, filename.count(".") - 1)  # exclude the main extension dot
+        word_count = len(filename.replace("_", " ").replace(".", " ").replace("-", " ").split())
         has_date = 1 if (any(c.isdigit() for c in filename) and len(filename) > 8) else 0
-        has_readme = 1 if ('readme' in filename.lower() or 'license' in filename.lower()) else 0
+        has_readme = 1 if ("readme" in filename.lower() or "license" in filename.lower()) else 0
 
         # ---- LOG SIZE ----
         size_log = np.log1p(size_kb)
@@ -113,21 +221,90 @@ class ShelvrEngine:
         ext_len = len(ext)
 
         # Document-like extension list
-        doc_like_exts = ['.pdf', '.docx', '.txt', '.md', '.rtf', '.odt', '.pages', '.key', '.doc', '.wps', '.wpd']
+        doc_like_exts = [
+            ".pdf",
+            ".docx",
+            ".txt",
+            ".md",
+            ".rtf",
+            ".odt",
+            ".pages",
+            ".key",
+            ".doc",
+            ".wps",
+            ".wpd",
+        ]
         is_doc_ext = 1 if ext in doc_like_exts else 0
 
         # Keyword flags
-        audio_keywords = ['track', 'song', 'podcast', 'mix', 'beat', 'sample', 'voice', 'interview', 'lecture', 'audio']
-        pres_keywords = ['slides', 'deck', 'keynote', 'presentation', 'talk', 'webinar', 'demo', 'pitch']
-        sheet_keywords = ['sales', 'budget', 'financial', 'metrics', 'analytics', 'forecast', 'quarterly', 'annual', 'revenue', 'data']
+        audio_keywords = [
+            "track",
+            "song",
+            "podcast",
+            "mix",
+            "beat",
+            "sample",
+            "voice",
+            "interview",
+            "lecture",
+            "audio",
+        ]
+        pres_keywords = [
+            "slides",
+            "deck",
+            "keynote",
+            "presentation",
+            "talk",
+            "webinar",
+            "demo",
+            "pitch",
+        ]
+        sheet_keywords = [
+            "sales",
+            "budget",
+            "financial",
+            "metrics",
+            "analytics",
+            "forecast",
+            "quarterly",
+            "annual",
+            "revenue",
+            "data",
+        ]
 
         has_audio_kw = int(any(k in filename.lower() for k in audio_keywords))
         has_pres_kw = int(any(k in filename.lower() for k in pres_keywords))
         has_sheet_kw = int(any(k in filename.lower() for k in sheet_keywords))
 
         # Exact extension matches
-        image_exts = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.tiff', '.tif', '.svg', '.ico', '.eps', '.ai', '.psd', '.raw']
-        audio_exts = ['.mp3', '.wav', '.wma', '.aac', '.flac', '.ogg', '.m4a', '.opus', '.aiff', '.alac']
+        image_exts = [
+            ".jpg",
+            ".jpeg",
+            ".png",
+            ".gif",
+            ".bmp",
+            ".webp",
+            ".tiff",
+            ".tif",
+            ".svg",
+            ".ico",
+            ".eps",
+            ".ai",
+            ".psd",
+            ".raw",
+        ]
+        audio_exts = [
+            ".mp3",
+            ".wav",
+            ".wma",
+            ".aac",
+            ".flac",
+            ".ogg",
+            ".m4a",
+            ".opus",
+            ".aiff",
+            ".alac",
+        ]
         is_image_ext = 1 if ext in image_exts else 0
         is_audio_ext = 1 if ext in audio_exts else 0
 
@@ -160,7 +337,7 @@ class ShelvrEngine:
             has_sheet_kw,
             is_image_ext,
             is_audio_ext,
-            ext_encoded
+            ext_encoded,
         ]
 
         # Convert to numpy and prune
