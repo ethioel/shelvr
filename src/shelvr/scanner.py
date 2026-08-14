@@ -186,7 +186,6 @@ _EXTENSION_MAP: dict[str, str] = {
     ".appimage": "executable",
     ".bat": "executable",
     ".cmd": "executable",
-    ".sh": "executable",
     ".bin": "executable",
     # Fonts
     ".ttf": "font",
@@ -246,11 +245,14 @@ def _guess_category(path: Path, ml_engine: MLEngine | None = None) -> str:
             return "archive"
 
     # 3. ML model (if available and no extension match)
-    if ml_engine is not None and ml_engine.is_available:
+    if ml_engine is not None and getattr(ml_engine, "is_available", False):
         try:
-            ml_cat = ml_engine.predict_category(str(path))
-            if ml_cat:
-                return ml_cat
+            # Try common method names for category prediction
+            predict_fn = getattr(ml_engine, "predict_category", None) or getattr(ml_engine, "predict", None)
+            if predict_fn:
+                ml_cat = predict_fn(str(path))
+                if ml_cat:
+                    return ml_cat
         except Exception:
             pass
 
@@ -259,11 +261,14 @@ def _guess_category(path: Path, ml_engine: MLEngine | None = None) -> str:
 
 def _format_size(size_bytes: int) -> str:
     """Human-readable file size."""
+    if size_bytes == 0:
+        return "0 B"
+    size = float(size_bytes)
     for unit in ("B", "KB", "MB", "GB", "TB"):
-        if size_bytes < 1024:
-            return f"{size_bytes:.1f} {unit}"
-        size_bytes /= 1024
-    return f"{size_bytes:.1f} PB"
+        if abs(size) < 1024.0:
+            return f"{size:.1f} {unit}"
+        size /= 1024.0
+    return f"{size:.1f} PB"
 
 
 # ────────────────────────────────
@@ -295,7 +300,7 @@ class FileScanner:
 
         Args:
             use_ml: Whether to use the ML engine for categorization.
-            progress_callback: Called with 0.0‚Äì100.0 during scanning.
+            progress_callback: Called with 0.0–100.0 during scanning.
             recursive: If True, scan subdirectories recursively.
 
         Returns:
