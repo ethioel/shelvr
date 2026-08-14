@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import sys
 from datetime import datetime, timedelta
@@ -127,7 +128,7 @@ class ShelvrApp(App[None]):
         background: #89b4fa;
         color: #1e1e2e;
         width: auto;
-        min-width: 16;
+        min-width: 14;
         margin: 1;
     }
 
@@ -164,6 +165,15 @@ class ShelvrApp(App[None]):
     #stats-label {
         color: #cdd6f4;
         height: auto;
+    }
+
+    #file-detail {
+        color: #cdd6f4;
+        height: auto;
+        max-height: 10;
+        padding: 0 1;
+        margin: 1 0;
+        background: #181825;
     }
 
     #delete-list {
@@ -213,6 +223,8 @@ class ShelvrApp(App[None]):
         self.scanner: FileScanner | None = None
         self.ml_engine: MLEngine | None = None
         self._current_filter: str = ""
+        self._sort_column: int = 2  # Default: Modified
+        self._sort_reverse: bool = True
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -221,7 +233,10 @@ class ShelvrApp(App[None]):
             Horizontal(
                 Container(
                     Label("📂 INTELLIGENT SORTER", classes="highlight"),
-                    Input(placeholder="Filter by extension (e.g. .png)", id="filter-input"),
+                    Input(
+                        placeholder="Filter files (name, ext, category)...",
+                        id="filter-input",
+                    ),
                     Label("🔒 Safe Mode (Recycle Bin)"),
                     Switch(
                         value=self.config.safe_mode_default,
@@ -241,6 +256,9 @@ class ShelvrApp(App[None]):
                         id="stats-label",
                     ),
                     Rule(),
+                    Label("📋 File Details", classes="highlight"),
+                    Static("Select a file to view details.", id="file-detail"),
+                    Rule(),
                     Label("🎯 Marked for Cleanup:", classes="highlight"),
                     Static("None", id="delete-list"),
                     Rule(),
@@ -249,6 +267,10 @@ class ShelvrApp(App[None]):
                         Button(
                             "🗑️ Delete Marked", variant="error", id="delete-btn", classes="danger"
                         ),
+                    ),
+                    Horizontal(
+                        Button("📤 Export CSV", id="export-btn", classes="success"),
+                        Button("🔍 Find Duplicates", id="dupes-btn", classes="ml-btn"),
                     ),
                     ProgressBar(total=100, id="progress"),
                     Label("🏷️ shelvr · Built with ❤️ by Samuel.K", classes="footer-brand"),
@@ -265,6 +287,7 @@ class ShelvrApp(App[None]):
         table.cursor_type = "row"
         table.zebra_stripes = True
         table.fixed_columns = 1
+        table.focus()
 
         # Initialize ML engine if models exist
         model_path = self.config.models_dir / "shelvr_stacker.joblib"
@@ -290,7 +313,7 @@ class ShelvrApp(App[None]):
         return self.run_worker(
             partial(self._scan_folder, use_ml=use_ml),
             name="scan_folder",
-            thread=True,  # ← FIX: _scan_folder is sync and does blocking disk I/O
+            thread=True,
         )
 
     def _scan_folder(self, use_ml: bool = False) -> None:
@@ -339,6 +362,11 @@ class ShelvrApp(App[None]):
 
             status = "🧠 ML scan complete!" if use_ml else "✅ Standard scan complete!"
             set_status(status)
+            self.call_from_thread(
+                lambda msg=status: self.notify(
+                    msg, title="Scan Complete", severity="information", timeout=3
+                )
+            )
         except FileNotFoundError as exc:
             set_status(f"❌ {exc}")
         except PermissionError as exc:
@@ -353,23 +381,95 @@ class ShelvrApp(App[None]):
         """React to scan result changes."""
         if result is not None:
             self.refresh_table()
-            self.update_stats()  # ← FIX: stats panel was never populated after scan
+            self.update_stats()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        """Real-time fuzzy filter across name, extension, and category."""
+        self._current_filter = event.value
+        self.refresh_table()
+
+    def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        """Sort table by clicked column."""
+        if self._sort_column == event.column_index:
+            self._sort_reverse = not self._sort_reverse
+        else:
+            self._sort_column = event.column_index
+            self._sort_reverse = False
+        self.refresh_table()
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        """Display file metadata in the detail panel on cursor movement."""
+        if event.row_key is None:
+            self.query_one("#file-detail", Static).update("Select a file to view details.")
+            return
+
+        path_str = str(event.row_key.value)
+        if self.scan_result is None:
+            return
+
+        file_info = next((f for f in self.scan_result.files if f.path == path_str), None)
+        if file_info is None:
+            return
+
+        size_bytes = "?"
+        created_str = "N/A"
+        perms = "???"
+        try:
+            p = Path(file_info.path)
+            st = p.stat()
+            size_bytes = f"{st.st_size:,}"
+            created = datetime.fromtimestamp(getattr(st, "st_birthtime", st.st_ctime))
+            created_str = created.strftime("%Y-%m-%d %H:%M:%S")
+            perms = oct(st.st_mode)[-3:]
+        except Exception:
+            pass
+
+        lines = [
+            f"[b]Name:[/b]        {file_info.name}",
+            f"[b]Path:[/b]        {file_info.path}",
+            f"[b]Size:[/b]        {file_info.size_human} ({size_bytes} bytes)",
+            f"[b]Modified:[/b]    {file_info.modified.strftime('%Y-%m-%d %H:%M:%S')}",
+            f"[b]Created:[/b]     {created_str}",
+            f"[b]Extension:[/b]   {file_info.extension or 'none'}",
+            f"[b]Category:[/b]    {file_info.category}",
+            f"[b]Permissions:[/b] {perms}",
+        ]
+        if file_info.hash:
+            lines.append(f"[b]Hash:[/b]        {file_info.hash}")
+
+        self.query_one("#file-detail", Static).update("\n".join(lines))
 
     def refresh_table(self) -> None:
-        """Refresh the DataTable with current scan results and filter."""
+        """Refresh the DataTable with current scan results, filter, and sort."""
         table = self.query_one("#file-table", DataTable)
         table.clear()
 
         if self.scan_result is None or not self.scan_result.files:
             return
 
-        files = self.scan_result.files
+        files = list(self.scan_result.files)
+
+        # 1. Real-time fuzzy filter
         if self._current_filter:
-            files = [f for f in files if self._current_filter.lower() in f.extension.lower()]
+            query = self._current_filter.lower()
+            files = [
+                f for f in files
+                if query in f.name.lower()
+                or query in f.extension.lower()
+                or query in f.category.lower()
+            ]
 
-        # Sort by modified date descending
-        files = sorted(files, key=lambda f: f.modified, reverse=True)
+        # 2. Column sort
+        sort_keys = {
+            0: lambda f: f.name.lower(),
+            1: lambda f: f.size_mb,
+            2: lambda f: f.modified,
+            3: lambda f: f.category.lower(),
+        }
+        key_func = sort_keys.get(self._sort_column, lambda f: f.modified)
+        files = sorted(files, key=key_func, reverse=self._sort_reverse)
 
+        # 3. Render rows
         for file_info in files[:200]:  # Limit to 200 rows for performance
             is_marked = file_info.path in self.marked_for_deletion
             prefix = "✓ " if is_marked else "  "
@@ -448,6 +548,87 @@ class ShelvrApp(App[None]):
             self.select_old_files()
         elif btn_id == "delete-btn":
             self.confirm_delete()
+        elif btn_id == "export-btn":
+            self.export_csv()
+        elif btn_id == "dupes-btn":
+            self.run_duplicate_finder()
+
+    def export_csv(self) -> None:
+        """Export the current scan result to a timestamped CSV."""
+        if self.scan_result is None or not self.scan_result.files:
+            self.notify("No data to export. Run a scan first.", severity="warning")
+            return
+
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"shelvr_export_{timestamp}.csv"
+        export_path = self.config.target_path / filename
+
+        try:
+            self.scan_result.to_dataframe().to_csv(export_path, index=False)
+            self.notify(
+                f"Exported [b]{len(self.scan_result.files)}[/b] rows to [b]{filename}[/b]",
+                title="Export Complete",
+                severity="information",
+            )
+        except Exception as exc:
+            self.notify(f"Export failed: {exc}", severity="error", timeout=5)
+
+    def run_duplicate_finder(self) -> Worker[None]:
+        """Trigger duplicate detection in a background thread."""
+        self.query_one("#stats-label", Static).update("🔍 Analyzing for duplicates...")
+        return self.run_worker(
+            self._find_duplicates,
+            name="find_duplicates",
+            thread=True,
+        )
+
+    def _find_duplicates(self) -> None:
+        """Find duplicate files by hash (computes on-the-fly if needed)."""
+        worker = get_current_worker()
+        result = self.scan_result
+
+        if result is None or not result.files:
+            self.call_from_thread(
+                lambda: self.notify("No scan data. Run a scan first.", severity="warning")
+            )
+            return
+
+        files = list(result.files)
+        hash_map: dict[str, list[FileInfo]] = {}
+
+        for f in files:
+            if worker.is_cancelled:
+                return
+            h = f.hash
+            if h is None:
+                try:
+                    with open(f.path, "rb") as fh:
+                        h = hashlib.md5(fh.read(1024 * 1024)).hexdigest()
+                except Exception:
+                    continue
+            if h:
+                hash_map.setdefault(h, []).append(f)
+
+        duplicates: list[str] = []
+        for file_list in hash_map.values():
+            if len(file_list) > 1:
+                # Keep the oldest file, mark the rest
+                sorted_files = sorted(file_list, key=lambda x: x.modified)
+                duplicates.extend([f.path for f in sorted_files[1:]])
+
+        def apply() -> None:
+            self.marked_for_deletion = duplicates
+            if duplicates:
+                self.notify(
+                    f"Found [b]{len(duplicates)}[/b] duplicates (kept oldest in each group)",
+                    title="Duplicates Found",
+                    severity="information",
+                )
+            else:
+                self.notify("No duplicates found.", severity="information")
+            self.update_stats()
+
+        self.call_from_thread(apply)
 
     def select_old_files(self) -> None:
         """Mark files older than 30 days for deletion."""
@@ -513,13 +694,14 @@ class ShelvrApp(App[None]):
                 status += f" ({', '.join(failed_names)})"
 
         self.query_one("#delete-list", Static).update(status)
+        self.notify(
+            status,
+            title="Cleanup Complete",
+            severity="error" if failed else "information",
+            timeout=4,
+        )
         self.marked_for_deletion = []
         self.run_scan(use_ml=False)
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        """Handle filter input."""
-        self._current_filter = event.value
-        self.refresh_table()
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
