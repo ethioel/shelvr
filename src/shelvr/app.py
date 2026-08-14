@@ -879,7 +879,7 @@ Environment Variables:
     parser.add_argument(
         "--version",
         action="version",
-        version="%(prog)s 3.2.0",
+        version="%(prog)s 2.0",
     )
     return parser.parse_args(argv)
 
