@@ -11,7 +11,7 @@ from functools import partial
 from pathlib import Path
 
 from textual.app import App, ComposeResult
-from textual.containers import Container, Horizontal
+from textual.containers import Container, Grid, Horizontal
 from textual.reactive import reactive
 from textual.screen import ModalScreen
 from textual.widgets import (
@@ -94,6 +94,7 @@ class ShelvrApp(App[None]):
 
     #sidebar {
         width: 40%;
+        min-width: 30;
         border: solid rgb(203, 166, 247);
         background: #28283a;
         padding: 1;
@@ -101,7 +102,9 @@ class ShelvrApp(App[None]):
 
     #main-panel {
         width: 60%;
+        min-width: 35;
         padding: 1;
+        overflow-y: auto;
     }
 
     DataTable {
@@ -127,9 +130,10 @@ class ShelvrApp(App[None]):
     Button {
         background: #89b4fa;
         color: #1e1e2e;
-        width: auto;
-        min-width: 14;
-        margin: 1;
+        width: 100%;
+        min-width: 0;
+        margin: 0;
+        height: 3;
     }
 
     Button:hover { background: #74c7ec; }
@@ -170,7 +174,8 @@ class ShelvrApp(App[None]):
     #file-detail {
         color: #cdd6f4;
         height: auto;
-        max-height: 10;
+        max-height: 9;
+        overflow-y: auto;
         padding: 0 1;
         margin: 1 0;
         background: #181825;
@@ -198,6 +203,20 @@ class ShelvrApp(App[None]):
         margin: 1 0;
     }
 
+    .button-row {
+        grid-size: 2;
+        grid-gutter: 0 1;
+        height: auto;
+        margin: 0 0 1 0;
+    }
+
+    .scan-row {
+        grid-size: 2;
+        grid-gutter: 0 1;
+        height: auto;
+        margin: 0 0 1 0;
+    }
+
     #empty-state {
         color: #6c7086;
         text-align: center;
@@ -223,7 +242,7 @@ class ShelvrApp(App[None]):
         self.scanner: FileScanner | None = None
         self.ml_engine: MLEngine | None = None
         self._current_filter: str = ""
-        self._sort_column: int = 2  # Default: Modified
+        self._sort_column: int = 2
         self._sort_reverse: bool = True
 
     def compose(self) -> ComposeResult:
@@ -242,9 +261,10 @@ class ShelvrApp(App[None]):
                         value=self.config.safe_mode_default,
                         id="safe-mode",
                     ),
-                    Horizontal(
+                    Grid(
                         Button("🔄 Scan", variant="primary", id="scan-btn"),
                         Button("🧠 ML Auto-Sort", id="ml-btn", classes="ml-btn"),
+                        classes="scan-row",
                     ),
                     DataTable(id="file-table"),
                     id="sidebar",
@@ -262,15 +282,17 @@ class ShelvrApp(App[None]):
                     Label("🎯 Marked for Cleanup:", classes="highlight"),
                     Static("None", id="delete-list"),
                     Rule(),
-                    Horizontal(
+                    Grid(
                         Button("📋 Select Old (>30d)", id="select-old-btn"),
                         Button(
                             "🗑️ Delete Marked", variant="error", id="delete-btn", classes="danger"
                         ),
+                        classes="button-row",
                     ),
-                    Horizontal(
+                    Grid(
                         Button("📤 Export CSV", id="export-btn", classes="success"),
                         Button("🔍 Find Duplicates", id="dupes-btn", classes="ml-btn"),
+                        classes="button-row",
                     ),
                     ProgressBar(total=100, id="progress"),
                     Label("🏷️ shelvr · Built with ❤️ by Samuel.K", classes="footer-brand"),
@@ -289,7 +311,6 @@ class ShelvrApp(App[None]):
         table.fixed_columns = 1
         table.focus()
 
-        # Initialize ML engine if models exist
         model_path = self.config.models_dir / "shelvr_stacker.joblib"
         if model_path.exists():
             self.ml_engine = MLEngine(model_path, self.logger)
@@ -353,7 +374,6 @@ class ShelvrApp(App[None]):
                 progress_callback=update_progress,
             )
 
-            # Apply reactive state on the main thread
             def apply_result() -> None:
                 self.scan_result = result
                 self.marked_for_deletion = []
@@ -449,7 +469,6 @@ class ShelvrApp(App[None]):
 
         files = list(self.scan_result.files)
 
-        # 1. Real-time fuzzy filter
         if self._current_filter:
             query = self._current_filter.lower()
             files = [
@@ -459,7 +478,6 @@ class ShelvrApp(App[None]):
                 or query in f.category.lower()
             ]
 
-        # 2. Column sort
         sort_keys = {
             0: lambda f: f.name.lower(),
             1: lambda f: f.size_mb,
@@ -469,8 +487,7 @@ class ShelvrApp(App[None]):
         key_func = sort_keys.get(self._sort_column, lambda f: f.modified)
         files = sorted(files, key=key_func, reverse=self._sort_reverse)
 
-        # 3. Render rows
-        for file_info in files[:200]:  # Limit to 200 rows for performance
+        for file_info in files[:200]:
             is_marked = file_info.path in self.marked_for_deletion
             prefix = "✓ " if is_marked else "  "
             table.add_row(
@@ -594,7 +611,7 @@ class ShelvrApp(App[None]):
             return
 
         files = list(result.files)
-        hash_map: dict[str, list[FileInfo]] = {}
+        hash_map: dict[str, list] = {}
 
         for f in files:
             if worker.is_cancelled:
@@ -612,7 +629,6 @@ class ShelvrApp(App[None]):
         duplicates: list[str] = []
         for file_list in hash_map.values():
             if len(file_list) > 1:
-                # Keep the oldest file, mark the rest
                 sorted_files = sorted(file_list, key=lambda x: x.modified)
                 duplicates.extend([f.path for f in sorted_files[1:]])
 
