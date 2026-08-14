@@ -34,9 +34,11 @@ from textual.widgets import (
     Rule,
     Static,
     Switch,
+    TabbedContent,
+    TabPane,
     TextArea,
 )
-from textual import events
+from rich.syntax import Syntax
 from textual.worker import Worker, get_current_worker
 
 from shelvr.categorizer import MLEngine
@@ -371,7 +373,7 @@ class CommandPaletteScreen(ModalScreen[str | None]):
                 self.dismiss(cmd)
                 return
         self.dismiss(None)
-    def on_key(self, event: events.Key) -> None:
+    def on_key(self, event) -> None:
         if event.key == "escape":
             self.dismiss(None)
 
@@ -640,6 +642,19 @@ class ShelvrApp(App[None]):
     #anomaly-map .map-you { color: #f38ba8; text-style: bold; }
     #anomaly-map .map-cluster { color: #89b4fa; }
 
+    /* TabbedContent */
+    TabbedContent { height: 1fr; }
+    TabbedContent > .tabbed-content { background: #1e1e2e; border: solid #313244; }
+    TabPane { padding: 0; }
+    TabPane > .tab-pane-content { padding: 0 1; }
+    Tabs { background: #181825; }
+    Tabs:focus { background: #181825; }
+    Tabs > .tabs--tab-list { background: #181825; }
+    Tabs > .tabs--tab { background: #313244; color: #6c7086; }
+    Tabs > .tabs--tab:hover { background: #45475a; color: #cdd6f4; }
+    Tabs > .tabs--tab-active { background: #1e1e2e; color: #cba6f7; text-style: bold; }
+    Tabs > .tabs--underline { background: #cba6f7; }
+
     /* ── Right: Context Rail (25%) ── */
     #context-rail {
         width: 25%; min-width: 24; background: #181825; padding: 1; overflow-y: auto;
@@ -652,6 +667,15 @@ class ShelvrApp(App[None]):
     #context-rail .rail-card-desc { color: #a6adc8; }
     #context-rail .rail-card-actions { height: auto; margin-top: 1; }
     #context-rail .rail-card-actions Button { width: auto; min-width: 10; height: 2; margin: 0 1 0 0; }
+
+    /* Suggestion Cards */
+    .suggestion-card {
+        background: #1e1e2e; border: solid #313244; padding: 0 1; margin-bottom: 1;
+    }
+    .suggestion-card-title { color: #f9e2af; text-style: bold; }
+    .suggestion-card-desc { color: #a6adc8; }
+    .suggestion-card-actions { height: auto; margin-top: 1; margin-bottom: 1; }
+    .suggestion-card-actions Button { width: auto; min-width: 10; height: 2; margin: 0 1 0 0; }
 
     #stats-grid { grid-size: 3; grid-gutter: 1; margin-bottom: 1; }
     .stat-tile { background: #1e1e2e; border: solid #313244; padding: 0 1; height: auto; }
@@ -757,7 +781,12 @@ class ShelvrApp(App[None]):
                 Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label"),
                 Horizontal(id="path-breadcrumbs"),
                 Static("", id="profile-badge"),
-                Static("Select a file to inspect.", id="inspector-content"),
+                TabbedContent(
+                    TabPane("📋 Overview", Static("Select a file to inspect.", id="inspector-overview")),
+                    TabPane("👁 Preview", Static("", id="inspector-preview")),
+                    TabPane("🧠 ML Intelligence", Static("", id="inspector-ml")),
+                    id="inspector-tabs",
+                ),
                 id="inspector-pane",
             ),
             Vertical(
@@ -765,7 +794,7 @@ class ShelvrApp(App[None]):
                 Static("", id="stats-content"),
                 Rule(),
                 Label("💡 Smart Suggestions", classes="rail-title"),
-                Static("", id="suggestions-content"),
+                Vertical(id="suggestions-list"),
                 Rule(),
                 Label("⚡ Quick Actions", classes="rail-title"),
                 Vertical(id="action-rail"),
@@ -788,6 +817,7 @@ class ShelvrApp(App[None]):
             self.ml_engine = MLEngine(model_path, self.logger)
         self._update_breadcrumbs()
         self._update_action_rail()
+        self.query_one("#suggestions-list", Vertical).mount(Static("Run a scan to see smart suggestions."))
 
     # ── Actions ──
 
@@ -949,434 +979,18 @@ class ShelvrApp(App[None]):
             self._preview_smart_cleanup()
         elif btn == "rail-archive":
             self._preview_archive_old()
-
-
-    def _update_action_rail(self) -> None:
-        rail = self.query_one("#action-rail", Vertical)
-        rail.remove_children()
-        has_sel = self._highlighted_path is not None
-        if has_sel:
-            rail.mount(Button("🚀 Open", id="rail-open", variant="primary"))
-            rail.mount(Button("📂 Reveal", id="rail-reveal"))
-            rail.mount(Button("✏️ Rename", id="rail-rename"))
-            rail.mount(Button("🗑️ Delete", id="rail-delete", classes="danger"))
-            rail.mount(Button("📁 Move to Cat", id="rail-move"))
-            rail.mount(Button("🔍 Find Similar", id="rail-similar", classes="ml-btn"))
-            is_marked = self._highlighted_path in self.marked_for_deletion
-            rail.mount(Button("✓ Unmark" if is_marked else "✗ Mark", id="rail-mark"))
-        else:
-            rail.mount(Button("🧹 Smart Cleanup", id="rail-cleanup", classes="ml-btn"))
-            rail.mount(Button("📦 Archive Old", id="rail-archive"))
-
-    def _handle_tool_plan(self, plans: list[dict]) -> None:
-        if not plans:
-            return
-        self.push_screen(DryRunScreen(plans), lambda c: self._execute_plans(plans, c))
-
-    def _execute_plans(self, plans: list[dict], confirmed: bool) -> None:
-        if not confirmed:
-            self.notify("Cancelled.", severity="information")
-            return
-        def do_work() -> None:
-            worker = get_current_worker()
-            success = 0
-            for plan in plans:
-                if worker.is_cancelled:
-                    break
-                try:
-                    src = Path(plan["source"])
-                    if plan["action"] in ("move", "archive"):
-                        dest = Path(plan["dest"])
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.move(str(src), str(dest))
-                        self.history.add(plan["action"], [str(src)], [str(dest)])
-                    elif plan["action"] == "delete":
-                        quarantine = Path(self.settings.quarantine_path)
-                        quarantine.mkdir(parents=True, exist_ok=True)
-                        shutil.move(str(src), quarantine / src.name)
-                        self.history.add("delete", [str(src)], metadata={"quarantine": str(quarantine)})
-                    success += 1
-                except Exception as exc:
-                    self.logger.warning("Plan failed: %s", exc)
-            self.call_from_thread(lambda: (self.notify(f"✅ {success}/{len(plans)} done", title="Done"), self.run_scan(use_ml=False)))
-        self.run_worker(do_work, name="execute_plans", thread=True)
-
-
-# ────────────────────────────────
-# Main App
-# ────────────────────────────────
-
-class ShelvrApp(App[None]):
-    CSS = """
-    Screen { background: #11111b; }
-
-    /* ── Toolbar ── */
-    #toolbar {
-        height: auto; padding: 0 1; background: #181825; border-bottom: solid #313244;
-    }
-    #toolbar Button { width: auto; min-width: 12; margin: 0 1 0 0; height: 3; }
-
-    /* ── Bento Grid ── */
-    #bento-grid { height: 1fr; }
-
-    /* ── Left: File Table (40%) ── */
-    #file-pane {
-        width: 40%; min-width: 32; border-right: solid #313244;
-        background: #181825; padding: 1;
-    }
-    #file-pane Label { color: #cdd6f4; text-style: bold; margin-bottom: 1; }
-    #filter-input { margin-bottom: 1; }
-    DataTable {
-        height: 1fr; background: #11111b; color: #cdd6f4; border: none;
-    }
-    DataTable > .datatable--header {
-        background: #313244; color: #cdd6f4; text-style: bold;
-    }
-    DataTable > .datatable--cursor { background: #45475a; text-style: bold; }
-    DataTable > .datatable--hover { background: #313244; }
-    .anomaly-row { color: #f38ba8; }
-    .rare-row { color: #fab387; }
-
-    /* ── Center: Inspector (35%) ── */
-    #inspector-pane {
-        width: 35%; min-width: 30; border-right: solid #313244;
-        background: #1e1e2e; padding: 1; overflow-y: auto;
-    }
-    #brand-label { color: #f9e2af; text-style: bold; text-align: left; padding: 0 1; }
-    #path-breadcrumbs { height: auto; margin-bottom: 1; }
-    #path-breadcrumbs Button { width: auto; min-width: 6; margin: 0; height: 1; background: transparent; color: #6c7086; border: none; }
-    #path-breadcrumbs Button:hover { color: #cdd6f4; }
-    #profile-badge { color: #a6e3a1; text-style: bold; margin: 0 1 1 1; }
-    #profile-badge.chaotic { color: #f38ba8; }
-    #profile-badge.mixed { color: #f9e2af; }
-
-    .inspector-section { margin-bottom: 1; }
-    .inspector-section-title { color: #cba6f7; text-style: bold; margin-bottom: 0; }
-    .inspector-content { color: #a6adc8; padding: 0 1; }
-    .preview-box { background: #181825; padding: 0 1; max-height: 10; overflow-y: auto; color: #a6adc8; border: solid #313244; }
-    .anomaly-badge { color: #f38ba8; text-style: bold; }
-    .confidence-high { color: #a6e3a1; }
-    .confidence-mid { color: #f9e2af; }
-    .confidence-low { color: #f38ba8; }
-    .cluster-tag { color: #cba6f7; }
-    .cleanup-score { color: #fab387; text-style: bold; }
-    .action-link { color: #89b4fa; }
-    .action-link:hover { color: #b4befe; text-style: underline; }
-
-    #anomaly-map { color: #6c7086; background: #181825; padding: 0 1; border: solid #313244; }
-    #anomaly-map .map-you { color: #f38ba8; text-style: bold; }
-    #anomaly-map .map-cluster { color: #89b4fa; }
-
-    /* ── Right: Context Rail (25%) ── */
-    #context-rail {
-        width: 25%; min-width: 24; background: #181825; padding: 1; overflow-y: auto;
-    }
-    #context-rail .rail-title { color: #cba6f7; text-style: bold; margin-bottom: 1; }
-    #context-rail .rail-card {
-        background: #1e1e2e; border: solid #313244; padding: 0 1; margin-bottom: 1;
-    }
-    #context-rail .rail-card-title { color: #f9e2af; text-style: bold; }
-    #context-rail .rail-card-desc { color: #a6adc8; }
-    #context-rail .rail-card-actions { height: auto; margin-top: 1; }
-    #context-rail .rail-card-actions Button { width: auto; min-width: 10; height: 2; margin: 0 1 0 0; }
-
-    #stats-grid { grid-size: 3; grid-gutter: 1; margin-bottom: 1; }
-    .stat-tile { background: #1e1e2e; border: solid #313244; padding: 0 1; height: auto; }
-    .stat-tile-value { color: #cdd6f4; text-style: bold; text-align: center; }
-    .stat-tile-label { color: #6c7086; text-align: center; }
-    .bar-fill { background: #89b4fa; }
-    .bar-bg { background: #313244; }
-
-    #action-rail { margin-top: 1; }
-    #action-rail Button { width: 100%; margin-bottom: 1; height: 2; }
-
-    #progress { margin-top: 1; display: none; }
-    #progress.visible { display: block; }
-
-    Button { background: #89b4fa; color: #1e1e2e; }
-    Button:hover { background: #74c7ec; }
-    .danger { background: #f38ba8; } .danger:hover { background: #eba0ac; }
-    .ml-btn { background: #cba6f7; color: #1e1e2e; } .ml-btn:hover { background: #b4befe; }
-    .success { background: #a6e3a1; color: #1e1e2e; }
-    """
-
-    BINDINGS = [
-        ("q", "quit", "Quit"),
-        ("ctrl+k", "command_palette", "Command"),
-        ("r", "scan", "Rescan"),
-        ("R", "scan_ml", "ML Scan"),
-        ("f", "focus_filter", "Filter"),
-        ("/", "focus_filter", ""),
-        ("b", "browse", "Browse"),
-        ("t", "tools", "Tools"),
-        ("s", "settings", "Settings"),
-        ("h", "history", "History"),
-        ("o", "open_selected", "Open"),
-        ("e", "reveal_selected", "Reveal"),
-        ("d", "delete_selected", "Delete"),
-        ("m", "move_selected_to_category", "Move"),
-        ("x", "toggle_mark", "Mark"),
-        ("c", "toggle_cluster_view", "Clusters"),
-        ("a", "show_anomalies_only", "Anomalies"),
-        ("u", "show_uncertain_only", "Uncertain"),
-    ]
-
-    scan_result: reactive[ScanResult | None] = reactive(None)
-    marked_for_deletion: reactive[list[str]] = reactive([])
-    recursive_scan: reactive[bool] = reactive(False)
-    view_mode: reactive[str] = reactive("category")
-    show_only_anomalies: reactive[bool] = reactive(False)
-    show_only_uncertain: reactive[bool] = reactive(False)
-
-    def __init__(self, config: Config | None = None) -> None:
-        super().__init__()
-        self.config = config or Config.from_env()
-        self.logger = setup_logging(self.config.log_level)
-        data_dir = self.config.models_dir.parent
-        self.history = HistoryManager(data_dir / "history.json")
-        self.settings = AppSettings(data_dir / "settings.json")
-        self.scanner: FileScanner | None = None
-        self.ml_engine: MLEngine | None = None
-
-        self._current_filter: str = ""
-        self._sort_column: int = 2
-        self._sort_reverse: bool = True
-        self._highlighted_path: str | None = None
-
-        self._cluster_map: dict[str, int] = {}
-        self._anomaly_paths: set[str] = set()
-        self._anomaly_scores: dict[str, float] = {}
-        self._confidence_map: dict[str, float] = {}
-        self._cleanup_scores: dict[str, float] = {}
-        self._anomaly_reasons: dict[str, list[str]] = {}
-        self._file_features: dict[str, list[float]] = {}
-        self._folder_entropy: float = 0.0
-        self._folder_profile: str = ""
-        self._drift_delta: float | None = None
-        self._cluster_histogram: dict[str, int] = {}
-
-    def compose(self) -> ComposeResult:
-        yield Header(show_clock=True)
-        yield Horizontal(
-            Button("🔄 Scan", variant="primary", id="scan-btn"),
-            Button("🧠 ML Scan", id="ml-btn", classes="ml-btn"),
-            Button("🔧 Tools", id="tools-btn"),
-            Button("⚙️ Settings", id="settings-btn"),
-            Button("📜 History", id="history-btn"),
-            Button("📁 Browse", id="browse-btn"),
-            Button("🔀 Clusters", id="cluster-toggle-btn"),
-            Button("⌘ Cmd", id="cmd-btn"),
-            id="toolbar",
-        )
-        yield Horizontal(
-            Vertical(
-                Label("📂 Files"),
-                Input(placeholder="Filter files...", id="filter-input"),
-                Horizontal(
-                    Label("🔍 Deep Scan"),
-                    Switch(value=False, id="recursive-switch"),
-                    id="recursive-row",
-                ),
-                DataTable(id="file-table"),
-                id="file-pane",
-            ),
-            Vertical(
-                Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label"),
-                Horizontal(id="path-breadcrumbs"),
-                Static("", id="profile-badge"),
-                Static("Select a file to inspect.", id="inspector-content"),
-                id="inspector-pane",
-            ),
-            Vertical(
-                Label("📊 Dashboard", classes="rail-title"),
-                Static("", id="stats-content"),
-                Rule(),
-                Label("💡 Smart Suggestions", classes="rail-title"),
-                Static("", id="suggestions-content"),
-                Rule(),
-                Label("⚡ Quick Actions", classes="rail-title"),
-                Vertical(id="action-rail"),
-                ProgressBar(total=100, id="progress"),
-                id="context-rail",
-            ),
-            id="bento-grid",
-        )
-        yield Footer()
-
-    def on_mount(self) -> None:
-        table = self.query_one("#file-table", DataTable)
-        table.add_columns("Name", "Size", "Modified", "Category", "Conf")
-        table.cursor_type = "row"
-        table.zebra_stripes = True
-        table.fixed_columns = 1
-        table.focus()
-        model_path = self.config.models_dir / "shelvr_stacker.joblib"
-        if model_path.exists():
-            self.ml_engine = MLEngine(model_path, self.logger)
-        self._update_breadcrumbs()
-        self._update_action_rail()
-
-    # ── Actions ──
-
-    def action_command_palette(self) -> None:
-        self.push_screen(CommandPaletteScreen(), self._handle_command)
-
-    def _handle_command(self, cmd: str | None) -> None:
-        if not cmd:
-            return
-        dispatch = {
-            "scan": lambda: self.run_scan(use_ml=False),
-            "scan_ml": lambda: self.run_scan(use_ml=True),
-            "show_anomalies": lambda: setattr(self, "show_only_anomalies", not self.show_only_anomalies),
-            "show_uncertain": lambda: setattr(self, "show_only_uncertain", not self.show_only_uncertain),
-            "toggle_recursive": lambda: setattr(self, "recursive_scan", not self.recursive_scan),
-            "toggle_cluster": self.action_toggle_cluster_view,
-            "tools": self.action_tools,
-            "settings": self.action_settings,
-            "history": self.action_history,
-            "browse": self.action_browse,
-            "archive_old": self._preview_archive_old,
-            "smart_cleanup": self._preview_smart_cleanup,
-            "quarantine_anomalies": self._quarantine_anomalies,
-        }
-        fn = dispatch.get(cmd)
-        if fn:
-            fn()
-
-    def action_scan(self) -> None:
-        self.run_scan(use_ml=False)
-
-    def action_scan_ml(self) -> None:
-        self.run_scan(use_ml=True)
-
-    def action_focus_filter(self) -> None:
-        self.query_one("#filter-input", Input).focus()
-
-    def action_browse(self) -> None:
-        self.open_browse_screen()
-
-    def action_tools(self) -> None:
-        self.push_screen(ToolsScreen(
-            self.scan_result, self.settings, self.config.target_path,
-            self._cluster_map, self._anomaly_paths, self._cleanup_scores, self._file_features,
-        ), self._handle_tool_plan)
-
-    def action_settings(self) -> None:
-        self.push_screen(SettingsScreen(self.settings))
-
-    def action_history(self) -> None:
-        self.push_screen(HistoryScreen(self.history))
-
-    def action_open_selected(self) -> None:
-        if self._highlighted_path:
-            self._open_file(self._highlighted_path)
-
-    def action_reveal_selected(self) -> None:
-        if self._highlighted_path:
-            self._reveal_file(self._highlighted_path)
-
-    def action_delete_selected(self) -> None:
-        self.delete_selected()
-
-    def action_move_selected_to_category(self) -> None:
-        self.move_selected_to_category()
-
-    def action_toggle_mark(self) -> None:
-        if self._highlighted_path:
-            path = self._highlighted_path
-            if path in self.marked_for_deletion:
-                self.marked_for_deletion = [p for p in self.marked_for_deletion if p != path]
-            else:
-                self.marked_for_deletion = [*self.marked_for_deletion, path]
-
-    def action_toggle_cluster_view(self) -> None:
-        self.view_mode = "cluster" if self.view_mode == "category" else "category"
-
-    def action_show_anomalies_only(self) -> None:
-        self.show_only_anomalies = not self.show_only_anomalies
-
-    def action_show_uncertain_only(self) -> None:
-        self.show_only_uncertain = not self.show_only_uncertain
-
-    def scroll_to_output(self) -> None:
-        try:
-            self.query_one("#inspector-pane", Container).scroll_home(animate=False)
-        except Exception:
-            pass
-
-    def open_browse_screen(self) -> None:
-        def on_select(new_path: Path) -> None:
-            if new_path != self.config.target_path:
-                object.__setattr__(self.config, "target_path", new_path)
-                self._update_breadcrumbs()
-                self.notify(f"Target: {new_path.name}", title="Folder Changed")
-                self.run_scan(use_ml=False)
-        self.push_screen(BrowseScreen(self.config.target_path), on_select)
-
-    def _update_breadcrumbs(self) -> None:
-        container = self.query_one("#path-breadcrumbs", Horizontal)
-        container.remove_children()
-        parts = list(self.config.target_path.parts)
-        for i, part in enumerate(parts):
-            path_so_far = Path(*parts[:i + 1])
-            btn = Button(part, id=f"bc-{i}")
-            btn.styles.width = "auto"
-            btn.styles.min_width = 3
-            btn.styles.height = 1
-            btn.styles.background = "transparent"
-            btn.styles.color = "#6c7086"
-            btn.styles.border = "none"
-            btn.styles.margin = (0, 0, 0, 0)
-            container.mount(btn)
-            if i < len(parts) - 1:
-                container.mount(Static(" / ", classes="breadcrumb-sep"))
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        btn = event.button.id
-        if btn and btn.startswith("bc-"):
-            idx = int(btn.split("-")[1])
-            parts = list(self.config.target_path.parts)
-            new_path = Path(*parts[:idx + 1])
-            object.__setattr__(self.config, "target_path", new_path)
-            self._update_breadcrumbs()
-            self.notify(f"Navigated to: {new_path.name}", title="Browse")
-            self.run_scan(use_ml=False)
-            return
-        if btn == "scan-btn":
-            self.run_scan(use_ml=False)
-        elif btn == "ml-btn":
-            self.run_scan(use_ml=True)
-        elif btn == "tools-btn":
-            self.action_tools()
-        elif btn == "settings-btn":
-            self.action_settings()
-        elif btn == "history-btn":
-            self.action_history()
-        elif btn == "browse-btn":
-            self.open_browse_screen()
-        elif btn == "cluster-toggle-btn":
-            self.action_toggle_cluster_view()
-        elif btn == "cmd-btn":
-            self.action_command_palette()
-        elif btn == "rail-open":
-            self.action_open_selected()
-        elif btn == "rail-reveal":
-            self.action_reveal_selected()
-        elif btn == "rail-rename":
-            self.rename_selected()
-        elif btn == "rail-delete":
-            self.delete_selected()
-        elif btn == "rail-move":
-            self.move_selected_to_category()
-        elif btn == "rail-similar":
-            self._show_related_files()
-        elif btn == "rail-mark":
-            self.action_toggle_mark()
-        elif btn == "rail-cleanup":
-            self._preview_smart_cleanup()
-        elif btn == "rail-archive":
+        elif btn == "suggest-archive":
             self._preview_archive_old()
-
+        elif btn == "suggest-cleanup":
+            self._preview_smart_cleanup()
+        elif btn == "suggest-quarantine":
+            self._quarantine_anomalies()
+        elif btn == "suggest-mapping":
+            self.action_tools()
+        elif btn == "suggest-sweeper":
+            self.action_tools()
+        elif btn == "suggest-anomalies":
+            self.show_only_anomalies = True
 
     def _update_action_rail(self) -> None:
         rail = self.query_one("#action-rail", Vertical)
@@ -1668,7 +1282,9 @@ class ShelvrApp(App[None]):
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         if event.row_key is None:
             self._highlighted_path = None
-            self.query_one("#inspector-content", Static).update("Select a file to inspect.")
+            self.query_one("#inspector-overview", Static).update("Select a file to inspect.")
+            self.query_one("#inspector-preview", Static).update("")
+            self.query_one("#inspector-ml", Static).update("")
             self._update_action_rail()
             return
 
@@ -1708,7 +1324,8 @@ class ShelvrApp(App[None]):
         conf_cls = "confidence-high" if conf >= 0.7 else "confidence-mid" if conf >= 0.4 else "confidence-low"
         conf_bar = "█" * int(conf * 10) + "░" * (10 - int(conf * 10))
 
-        lines = [
+        # ── Overview Tab ──
+        overview_lines = [
             f"[b]Name:[/b]        {file_info.name}",
             f"[b]Path:[/b]        {file_info.path}",
             f"[b]Size:[/b]        {file_info.size_human} ({size_bytes} bytes)",
@@ -1721,35 +1338,58 @@ class ShelvrApp(App[None]):
             f"[b]Clean Score:[/b] [cleanup-score]{cleanup:.0f}/100[/]",
         ]
         if file_info.hash:
-            lines.append(f"[b]Hash:[/b]        {file_info.hash}")
+            overview_lines.append(f"[b]Hash:[/b]        {file_info.hash}")
+        self.query_one("#inspector-overview", Static).update("\n".join(overview_lines))
 
+        # ── Preview Tab ──
+        preview_text = self._get_text_preview(file_info.path, max_lines=50)
+        if preview_text:
+            ext = file_info.extension.lower().lstrip(".")
+            lang_map = {"py": "python", "js": "javascript", "ts": "typescript", "rs": "rust", "go": "go", "yml": "yaml", "sh": "bash", "h": "c", "cpp": "cpp", "c": "c", "java": "java", "html": "html", "css": "css", "json": "json", "md": "markdown", "csv": "csv", "ini": "ini", "cfg": "ini", "log": "log"}
+            lang = lang_map.get(ext, ext) if ext else "text"
+            try:
+                syntax = Syntax(preview_text, lang, theme="monokai", line_numbers=True, background_color="#181825")
+                self.query_one("#inspector-preview", Static).update(syntax)
+            except Exception:
+                self.query_one("#inspector-preview", Static).update(f"[preview-box]{preview_text}[/preview-box]")
+        else:
+            self.query_one("#inspector-preview", Static).update("[dim]No text preview available for this file type.[/dim]")
+
+        # ── ML Intelligence Tab ──
+        ml_lines: list[str] = []
         if reasons:
-            lines.append("")
-            lines.append("[b]Why anomalous?[/b]")
+            ml_lines.append("[b]🚨 Anomaly Explanation[/b]")
             for r in reasons[:3]:
-                lines.append(f"  • {r}")
+                ml_lines.append(f"  • {r}")
+            ml_lines.append("")
 
-        preview = self._get_text_preview(file_info.path)
-        if preview:
-            lines.append("")
-            lines.append("[b]Preview:[/b]")
-            lines.append(f"[preview-box]{preview}[/preview-box]")
+        ml_lines.append(f"[b]Cluster:[/b]       {cluster_label} (ID {cluster_id})" if cluster_id >= 0 else "[b]Cluster:[/b]       —")
+        ml_lines.append(f"[b]Confidence:[/b]    {conf:.1%}")
+        ml_lines.append(f"[b]Clean Score:[/b]   {cleanup:.0f}/100")
+        ml_lines.append("")
 
         # Anomaly Map ASCII
         if self._cluster_histogram and cluster_id >= 0:
-            lines.append("")
-            lines.append("[b]Cluster Map:[/b]")
-            map_lines = [""]
+            ml_lines.append("[b]Cluster Map[/b]")
             for cid in sorted(self._cluster_histogram.keys())[:5]:
                 marker = "✦" if cid == cluster_id else "·"
                 label = self.settings.get_cluster_label(file_info.category, cid)
-                map_lines.append(f"  {marker}  [{label}]")
+                ml_lines.append(f"  {marker}  [{label}]")
             if len(self._cluster_histogram) > 5:
-                map_lines.append(f"  ... and {len(self._cluster_histogram) - 5} more clusters")
-            map_lines.append("")
-            lines.extend(map_lines)
+                ml_lines.append(f"  ... and {len(self._cluster_histogram) - 5} more clusters")
+            ml_lines.append("")
 
-        self.query_one("#inspector-content", Static).update("\n".join(lines))
+        # Per-file history
+        file_history = [e for e in self.history.entries if any(file_info.path in s for s in e.get("sources", [])) or any(file_info.path in d for d in e.get("dests", []))]
+        if file_history:
+            ml_lines.append("[b]📜 Recent Actions[/b]")
+            for e in file_history[-3:]:
+                t = e["timestamp"][:16].replace("T", " ")
+                ml_lines.append(f"  {t} — {e['action']}")
+        else:
+            ml_lines.append("[dim]No history for this file.[/dim]")
+
+        self.query_one("#inspector-ml", Static).update("\n".join(ml_lines))
 
     def _get_text_preview(self, path: str, max_lines: int = 12) -> str | None:
         ext = Path(path).suffix.lower()
@@ -1858,8 +1498,8 @@ class ShelvrApp(App[None]):
 
         # Profile badge
         profile_cls = "chaotic" if "Chaotic" in self._folder_profile else "mixed" if "Mixed" in self._folder_profile else ""
+        self.query_one("#profile-badge", Static).update(f"📊 Profile: {self._folder_profile}")
         badge = self.query_one("#profile-badge", Static)
-        badge.update(f"📊 Profile: {self._folder_profile}")
         badge.remove_class("chaotic", "mixed")
         if profile_cls:
             badge.add_class(profile_cls)
@@ -1884,49 +1524,56 @@ class ShelvrApp(App[None]):
         self.query_one("#stats-content", Static).update("\n".join(lines))
 
     def update_suggestions(self) -> None:
+        suggestions_list = self.query_one("#suggestions-list", Vertical)
+        suggestions_list.remove_children()
+
         if self.scan_result is None or not self.scan_result.files:
-            self.query_one("#suggestions-content", Static).update("Run a scan to see smart suggestions.")
+            suggestions_list.mount(Static("Run a scan to see smart suggestions."))
             return
 
-        suggestions: list[str] = []
         files = self.scan_result.files
+        cards: list[tuple[str, str, str, str]] = []  # (title, desc, btn_id, btn_text)
 
         risky = [f for f in files if f.category in ("executable", "config") and f.extension in (".exe", ".bat", ".cmd", ".msi", ".sh", ".bin", ".appimage")]
         if risky:
-            suggestions.append(f"🛡️ [b]{len(risky)} risky files[/b] detected.")
-            suggestions.append("   → Review in Details or use Tools → Sweeper.")
+            cards.append(("🛡️ Risky Files", f"{len(risky)} potentially dangerous files detected.", "suggest-quarantine", "Quarantine All"))
 
         categories = {f.category for f in files}
         if len(categories) >= 4 and len(files) > 20:
-            suggestions.append(f"📁 [b]{len(files)} files[/b] across [b]{len(categories)} categories[/b].")
-            suggestions.append("   → Tools → Smart Folder Mapping can organize this.")
+            cards.append(("📁 Disorganized Folder", f"{len(files)} files across {len(categories)} categories.", "suggest-mapping", "Auto-Organize"))
 
         cutoff = datetime.now() - timedelta(days=90)
         old = [f for f in files if f.modified < cutoff]
         if old:
-            suggestions.append(f"📦 [b]{len(old)} files[/b] older than 90 days ({format_size(sum(f.size_mb for f in old))}).")
-            suggestions.append("   → Tools → Smart Archiving.")
+            cards.append(("📦 Archive Opportunity", f"{len(old)} files older than 90 days ({format_size(sum(f.size_mb for f in old))}).", "suggest-archive", "Preview Archive"))
 
         hashes: dict[str, int] = {}
         for f in files:
             if f.hash: hashes[f.hash] = hashes.get(f.hash, 0) + 1
         dupes = sum(1 for c in hashes.values() if c > 1)
         if dupes:
-            suggestions.append(f"🔄 [b]{dupes} duplicate groups[/b] found.")
-            suggestions.append("   → Tools → Duplicate Sweeper.")
+            cards.append(("🔄 Duplicates Found", f"{dupes} groups of identical files.", "suggest-sweeper", "Preview Duplicates"))
 
         if self._anomaly_paths:
-            suggestions.append(f"🧠 [b]{len(self._anomaly_paths)} anomalies[/b] detected by ML model.")
-            suggestions.append("   → These files are unusual for this folder. Review them.")
+            cards.append(("🧠 ML Anomalies", f"{len(self._anomaly_paths)} unusual files detected.", "suggest-anomalies", "Review Anomalies"))
 
         top_cleanup = sorted(self._cleanup_scores.items(), key=lambda x: x[1], reverse=True)[:5]
         if top_cleanup and top_cleanup[0][1] > 50:
-            suggestions.append(f"🧹 [b]Smart Cleanup:[/b] {len([s for s in top_cleanup if s[1] > 50])} high-score candidates.")
-            suggestions.append("   → Quick Actions → Smart Cleanup.")
+            count = len([s for s in top_cleanup if s[1] > 50])
+            cards.append(("🧹 Smart Cleanup", f"{count} high-score cleanup candidates ready.", "suggest-cleanup", "Preview Cleanup"))
 
-        self.query_one("#suggestions-content", Static).update(
-            "\n".join(suggestions) if suggestions else "✅ Folder looks clean!"
-        )
+        if not cards:
+            suggestions_list.mount(Static("✅ Folder looks clean!"))
+            return
+
+        for title, desc, btn_id, btn_text in cards:
+            card = Container(
+                Static(title, classes="suggestion-card-title"),
+                Static(desc, classes="suggestion-card-desc"),
+                Horizontal(Button(btn_text, id=btn_id, variant="primary"), classes="suggestion-card-actions"),
+                classes="suggestion-card",
+            )
+            suggestions_list.mount(card)
 
     def _preview_archive_old(self) -> None:
         if not self.scan_result:
@@ -1964,7 +1611,6 @@ class ShelvrApp(App[None]):
         for path in self._anomaly_paths:
             plans.append({"action": "move", "source": path, "dest": str(quarantine / Path(path).name)})
         self.push_screen(DryRunScreen(plans, title="🛡️ Quarantine Anomalies"), lambda c: self._execute_plans(plans, c))
-
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         if event.row_key is None:
