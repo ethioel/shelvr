@@ -290,6 +290,7 @@ class ShelvrApp(App[None]):
         return self.run_worker(
             partial(self._scan_folder, use_ml=use_ml),
             name="scan_folder",
+            thread=True,  # ← FIX: _scan_folder is sync and does blocking disk I/O
         )
 
     def _scan_folder(self, use_ml: bool = False) -> None:
@@ -352,6 +353,7 @@ class ShelvrApp(App[None]):
         """React to scan result changes."""
         if result is not None:
             self.refresh_table()
+            self.update_stats()  # ← FIX: stats panel was never populated after scan
 
     def refresh_table(self) -> None:
         """Refresh the DataTable with current scan results and filter."""
