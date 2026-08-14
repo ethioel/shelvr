@@ -29,10 +29,11 @@ class FileInfo:
     extension: str
     category: str
     hash: str | None = None
+    confidence: float = 1.0
+    risk_score: int = 0
 
     @property
     def size_human(self) -> str:
-        """Human-readable file size."""
         return format_size(self.size_mb)
 
 
@@ -46,10 +47,9 @@ class ScanResult:
     errors: list[str] = field(default_factory=list)
 
     def to_dataframe(self) -> pd.DataFrame:
-        """Convert scan result to a pandas DataFrame."""
         if not self.files:
             return pd.DataFrame(
-                columns=["name", "path", "size_mb", "modified", "extension", "category", "hash"]
+                columns=["name", "path", "size_mb", "modified", "extension", "category", "hash", "confidence", "risk_score"]
             )
         return pd.DataFrame(
             [
@@ -61,6 +61,8 @@ class ScanResult:
                     "extension": f.extension,
                     "category": f.category,
                     "hash": f.hash,
+                    "confidence": f.confidence,
+                    "risk_score": f.risk_score,
                 }
                 for f in self.files
             ]
@@ -83,7 +85,6 @@ class FileScanner:
         self.enable_hashing = enable_hashing
 
     def _compute_hash(self, file_path: Path) -> str | None:
-        """Compute MD5 hash of first 1MB for deduplication."""
         try:
             with open(file_path, "rb") as f:
                 return hashlib.md5(f.read(1024 * 1024)).hexdigest()
@@ -91,38 +92,64 @@ class FileScanner:
             self.logger.debug("Cannot hash %s: %s", file_path, exc)
             return None
 
+    def _calculate_risk(self, file_path: Path, category: str, ext: str) -> int:
+        risk = 0
+        cat_key = category.lower().split()[-1] if category else ""
+        if cat_key == "executable":
+            risk += 2
+        if ext in (".bat", ".cmd", ".ps1", ".vbs", ".js"):
+            risk += 1
+        name = file_path.name
+        if name.count(".") > 1 and not name.endswith((".tar.gz", ".tar.bz2")):
+            risk += 1
+        try:
+            size = file_path.stat().st_size
+            if cat_key == "executable" and size > 100 * 1024 * 1024:
+                risk += 1
+        except Exception:
+            pass
+        return min(risk, 3)
+
     def scan(
         self,
         use_ml: bool = False,
+        recursive: bool = False,
         progress_callback: Callable[[float], None] | None = None,
     ) -> ScanResult:
-        """Scan target directory and return structured results."""
         result = ScanResult()
 
         if not self.target_path.exists():
             raise FileNotFoundError(f"Target path does not exist: {self.target_path}")
-
         if not self.target_path.is_dir():
             raise NotADirectoryError(f"Target path is not a directory: {self.target_path}")
 
         try:
-            files = [f for f in self.target_path.iterdir() if f.is_file()]
+            if recursive:
+                files = [f for f in self.target_path.rglob("*") if f.is_file()]
+            else:
+                files = [f for f in self.target_path.iterdir() if f.is_file()]
         except PermissionError as exc:
             raise PermissionError(f"Cannot read directory: {self.target_path}") from exc
 
         total = len(files) or 1
-        self.logger.info("Scanning %d files in %s", total, self.target_path)
+        self.logger.info("Scanning %d files in %s (recursive=%s)", total, self.target_path, recursive)
 
         for idx, file_path in enumerate(files):
             try:
                 stat = file_path.stat()
                 ext = file_path.suffix.lower()
 
-                # Determine category
+                confidence = 1.0
                 if use_ml and self.ml_engine and self.ml_engine.is_available:
-                    category = self.ml_engine.predict(str(file_path))
+                    if hasattr(self.ml_engine, "predict_with_confidence"):
+                        category_obj, confidence = self.ml_engine.predict_with_confidence(str(file_path))
+                        category = category_obj.label
+                    else:
+                        category = self.ml_engine.predict(str(file_path)).label
                 else:
-                    category = categorize_by_extension(ext)
+                    category = categorize_by_extension(ext).label
+
+                risk = self._calculate_risk(file_path, category, ext)
 
                 file_info = FileInfo(
                     name=file_path.name,
@@ -130,8 +157,10 @@ class FileScanner:
                     size_mb=round(stat.st_size / (1024 * 1024), 2),
                     modified=datetime.fromtimestamp(stat.st_mtime),
                     extension=ext,
-                    category=category.label,
+                    category=category,
                     hash=self._compute_hash(file_path) if self.enable_hashing else None,
+                    confidence=round(confidence, 2),
+                    risk_score=risk,
                 )
                 result.files.append(file_info)
                 result.total_size_mb += file_info.size_mb
