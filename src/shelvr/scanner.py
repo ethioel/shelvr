@@ -1,76 +1,277 @@
-"""File scanning and analysis for shelvr."""
+"""File scanning engine for shelvr."""
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
+import mimetypes
+import os
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING
-
-import pandas as pd
-
-from shelvr.categorizer import MLEngine, categorize_by_extension
-from shelvr.utils import format_size
+from pathlib import Path
+from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from logging import Logger
-    from pathlib import Path
+
+    from shelvr.categorizer import MLEngine
 
 
-@dataclass
+# ────────────────────────────────
+# Data Structures
+# ────────────────────────────────
+
+@dataclass(slots=True)
 class FileInfo:
-    """Structured information about a scanned file."""
+    """Metadata for a single scanned file."""
 
-    name: str
     path: str
+    name: str
+    extension: str
+    size_bytes: int
+    size_human: str
     size_mb: float
     modified: datetime
-    extension: str
     category: str
     hash: str | None = None
-    confidence: float = 1.0
-    risk_score: int = 0
-
-    @property
-    def size_human(self) -> str:
-        return format_size(self.size_mb)
 
 
 @dataclass
 class ScanResult:
-    """Result of a directory scan."""
+    """Aggregated result of a directory scan."""
 
     files: list[FileInfo] = field(default_factory=list)
     total_files: int = 0
+    total_size_bytes: int = 0
     total_size_mb: float = 0.0
     errors: list[str] = field(default_factory=list)
 
-    def to_dataframe(self) -> pd.DataFrame:
-        if not self.files:
-            return pd.DataFrame(
-                columns=["name", "path", "size_mb", "modified", "extension", "category", "hash", "confidence", "risk_score"]
-            )
-        return pd.DataFrame(
-            [
+    def to_dataframe(self):
+        """Convert to pandas DataFrame for export."""
+        import pandas as pd
+
+        rows = []
+        for f in self.files:
+            rows.append(
                 {
                     "name": f.name,
                     "path": f.path,
-                    "size_mb": f.size_mb,
-                    "modified": f.modified,
                     "extension": f.extension,
+                    "size_bytes": f.size_bytes,
+                    "size_human": f.size_human,
+                    "modified": f.modified,
                     "category": f.category,
                     "hash": f.hash,
-                    "confidence": f.confidence,
-                    "risk_score": f.risk_score,
                 }
-                for f in self.files
-            ]
-        )
+            )
+        return pd.DataFrame(rows)
 
+
+# ────────────────────────────────
+# Categorization Helpers
+# ────────────────────────────────
+
+_EXTENSION_MAP: dict[str, str] = {
+    # Images
+    ".jpg": "image",
+    ".jpeg": "image",
+    ".png": "image",
+    ".gif": "image",
+    ".bmp": "image",
+    ".svg": "image",
+    ".webp": "image",
+    ".ico": "image",
+    ".tiff": "image",
+    ".tif": "image",
+    ".heic": "image",
+    ".raw": "image",
+    # Documents
+    ".pdf": "document",
+    ".doc": "document",
+    ".docx": "document",
+    ".odt": "document",
+    ".rtf": "document",
+    ".tex": "document",
+    ".txt": "document",
+    ".md": "document",
+    ".epub": "document",
+    ".mobi": "document",
+    # Spreadsheets
+    ".xls": "spreadsheet",
+    ".xlsx": "spreadsheet",
+    ".csv": "spreadsheet",
+    ".tsv": "spreadsheet",
+    ".ods": "spreadsheet",
+    # Presentations
+    ".ppt": "presentation",
+    ".pptx": "presentation",
+    ".odp": "presentation",
+    ".key": "presentation",
+    # Videos
+    ".mp4": "video",
+    ".avi": "video",
+    ".mkv": "video",
+    ".mov": "video",
+    ".wmv": "video",
+    ".flv": "video",
+    ".webm": "video",
+    ".m4v": "video",
+    ".mpeg": "video",
+    ".mpg": "video",
+    # Audio
+    ".mp3": "audio",
+    ".wav": "audio",
+    ".flac": "audio",
+    ".aac": "audio",
+    ".ogg": "audio",
+    ".wma": "audio",
+    ".m4a": "audio",
+    ".opus": "audio",
+    # Archives
+    ".zip": "archive",
+    ".rar": "archive",
+    ".7z": "archive",
+    ".tar": "archive",
+    ".gz": "archive",
+    ".bz2": "archive",
+    ".xz": "archive",
+    ".tgz": "archive",
+    ".iso": "archive",
+    # Code
+    ".py": "code",
+    ".js": "code",
+    ".ts": "code",
+    ".jsx": "code",
+    ".tsx": "code",
+    ".html": "code",
+    ".htm": "code",
+    ".css": "code",
+    ".scss": "code",
+    ".sass": "code",
+    ".less": "code",
+    ".java": "code",
+    ".c": "code",
+    ".cpp": "code",
+    ".h": "code",
+    ".hpp": "code",
+    ".cs": "code",
+    ".go": "code",
+    ".rs": "code",
+    ".swift": "code",
+    ".kt": "code",
+    ".php": "code",
+    ".rb": "code",
+    ".sh": "code",
+    ".bash": "code",
+    ".zsh": "code",
+    ".ps1": "code",
+    ".sql": "code",
+    ".json": "code",
+    ".xml": "code",
+    ".yaml": "code",
+    ".yml": "code",
+    ".toml": "code",
+    ".ini": "code",
+    ".cfg": "code",
+    ".conf": "code",
+    ".dockerfile": "code",
+    ".makefile": "code",
+    # Executables
+    ".exe": "executable",
+    ".msi": "executable",
+    ".dmg": "executable",
+    ".pkg": "executable",
+    ".deb": "executable",
+    ".rpm": "executable",
+    ".appimage": "executable",
+    ".bat": "executable",
+    ".cmd": "executable",
+    ".sh": "executable",
+    ".bin": "executable",
+    # Fonts
+    ".ttf": "font",
+    ".otf": "font",
+    ".woff": "font",
+    ".woff2": "font",
+    ".eot": "font",
+    # 3D / Design
+    ".obj": "3d",
+    ".fbx": "3d",
+    ".stl": "3d",
+    ".blend": "3d",
+    ".dae": "3d",
+    ".3ds": "3d",
+    ".psd": "design",
+    ".ai": "design",
+    ".sketch": "design",
+    ".fig": "design",
+    ".xd": "design",
+    # Database
+    ".db": "database",
+    ".sqlite": "database",
+    ".sqlite3": "database",
+    ".mdb": "database",
+    ".accdb": "database",
+}
+
+
+def _guess_category(path: Path, ml_engine: MLEngine | None = None) -> str:
+    """Categorize a file by extension, MIME type, or ML model."""
+    ext = path.suffix.lower()
+
+    # 1. Extension map (fastest)
+    if ext in _EXTENSION_MAP:
+        return _EXTENSION_MAP[ext]
+
+    # 2. MIME type fallback
+    mime, _ = mimetypes.guess_type(str(path))
+    if mime:
+        if mime.startswith("image/"):
+            return "image"
+        if mime.startswith("video/"):
+            return "video"
+        if mime.startswith("audio/"):
+            return "audio"
+        if mime.startswith("text/"):
+            return "document"
+        if mime == "application/pdf":
+            return "document"
+        if mime in (
+            "application/zip",
+            "application/x-rar-compressed",
+            "application/x-7z-compressed",
+            "application/gzip",
+            "application/x-tar",
+        ):
+            return "archive"
+
+    # 3. ML model (if available and no extension match)
+    if ml_engine is not None and ml_engine.is_available:
+        try:
+            ml_cat = ml_engine.predict_category(str(path))
+            if ml_cat:
+                return ml_cat
+        except Exception:
+            pass
+
+    return "unknown"
+
+
+def _format_size(size_bytes: int) -> str:
+    """Human-readable file size."""
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size_bytes < 1024:
+            return f"{size_bytes:.1f} {unit}"
+        size_bytes /= 1024
+    return f"{size_bytes:.1f} PB"
+
+
+# ────────────────────────────────
+# Scanner
+# ────────────────────────────────
 
 class FileScanner:
-    """Intelligent file scanner with optional ML categorization."""
+    """Scan a target directory and produce categorized file metadata."""
 
     def __init__(
         self,
@@ -84,104 +285,94 @@ class FileScanner:
         self.ml_engine = ml_engine
         self.enable_hashing = enable_hashing
 
-    def _compute_hash(self, file_path: Path) -> str | None:
-        try:
-            with open(file_path, "rb") as f:
-                return hashlib.md5(f.read(1024 * 1024)).hexdigest()
-        except (OSError, PermissionError) as exc:
-            self.logger.debug("Cannot hash %s: %s", file_path, exc)
-            return None
-
-    def _calculate_risk(self, file_path: Path, category: str, ext: str) -> int:
-        risk = 0
-        cat_key = category.lower().split()[-1] if category else ""
-        if cat_key == "executable":
-            risk += 2
-        if ext in (".bat", ".cmd", ".ps1", ".vbs", ".js"):
-            risk += 1
-        name = file_path.name
-        if name.count(".") > 1 and not name.endswith((".tar.gz", ".tar.bz2")):
-            risk += 1
-        try:
-            size = file_path.stat().st_size
-            if cat_key == "executable" and size > 100 * 1024 * 1024:
-                risk += 1
-        except Exception:
-            pass
-        return min(risk, 3)
-
     def scan(
         self,
         use_ml: bool = False,
-        recursive: bool = False,
         progress_callback: Callable[[float], None] | None = None,
+        recursive: bool = False,
     ) -> ScanResult:
+        """Scan the target directory.
+
+        Args:
+            use_ml: Whether to use the ML engine for categorization.
+            progress_callback: Called with 0.0‚Äì100.0 during scanning.
+            recursive: If True, scan subdirectories recursively.
+
+        Returns:
+            ScanResult containing all discovered files.
+        """
         result = ScanResult()
+        ml_engine = self.ml_engine if use_ml else None
 
-        if not self.target_path.exists():
-            raise FileNotFoundError(f"Target path does not exist: {self.target_path}")
-        if not self.target_path.is_dir():
-            raise NotADirectoryError(f"Target path is not a directory: {self.target_path}")
-
+        # Gather file paths
         try:
             if recursive:
-                files = [f for f in self.target_path.rglob("*") if f.is_file()]
+                file_paths = [f for f in self.target_path.rglob("*") if f.is_file()]
             else:
-                files = [f for f in self.target_path.iterdir() if f.is_file()]
+                file_paths = [f for f in self.target_path.iterdir() if f.is_file()]
         except PermissionError as exc:
             raise PermissionError(f"Cannot read directory: {self.target_path}") from exc
+        except OSError as exc:
+            raise OSError(f"Failed to access {self.target_path}: {exc}") from exc
 
-        total = len(files) or 1
-        self.logger.info("Scanning %d files in %s (recursive=%s)", total, self.target_path, recursive)
+        total = len(file_paths)
+        if total == 0:
+            return result
 
-        for idx, file_path in enumerate(files):
+        for idx, path in enumerate(file_paths):
             try:
-                stat = file_path.stat()
-                ext = file_path.suffix.lower()
+                stat = path.stat()
+                size_bytes = stat.st_size
+                modified = datetime.fromtimestamp(stat.st_mtime)
+                ext = path.suffix.lower()
 
-                confidence = 1.0
-                if use_ml and self.ml_engine and self.ml_engine.is_available:
-                    if hasattr(self.ml_engine, "predict_with_confidence"):
-                        category_obj, confidence = self.ml_engine.predict_with_confidence(str(file_path))
-                        category = category_obj.label
-                    else:
-                        category = self.ml_engine.predict(str(file_path)).label
-                else:
-                    category = categorize_by_extension(ext).label
+                # Categorize
+                category = _guess_category(path, ml_engine=ml_engine)
 
-                risk = self._calculate_risk(file_path, category, ext)
+                # Optional hash
+                file_hash: str | None = None
+                if self.enable_hashing:
+                    file_hash = self._compute_hash(path)
 
-                file_info = FileInfo(
-                    name=file_path.name,
-                    path=str(file_path),
-                    size_mb=round(stat.st_size / (1024 * 1024), 2),
-                    modified=datetime.fromtimestamp(stat.st_mtime),
+                info = FileInfo(
+                    path=str(path),
+                    name=path.name,
                     extension=ext,
+                    size_bytes=size_bytes,
+                    size_human=_format_size(size_bytes),
+                    size_mb=round(size_bytes / (1024 * 1024), 2),
+                    modified=modified,
                     category=category,
-                    hash=self._compute_hash(file_path) if self.enable_hashing else None,
-                    confidence=round(confidence, 2),
-                    risk_score=risk,
+                    hash=file_hash,
                 )
-                result.files.append(file_info)
-                result.total_size_mb += file_info.size_mb
+                result.files.append(info)
+                result.total_size_bytes += size_bytes
 
             except (OSError, PermissionError) as exc:
-                msg = f"Skipped {file_path.name}: {exc}"
+                msg = f"Skipped {path}: {exc}"
                 self.logger.warning(msg)
                 result.errors.append(msg)
-                continue
 
-            if progress_callback and idx % max(1, total // 20) == 0:
-                progress_callback(idx / total * 100)
+            # Progress
+            if progress_callback and total > 0:
+                progress_callback((idx + 1) / total * 100)
 
         result.total_files = len(result.files)
+        result.total_size_mb = round(result.total_size_bytes / (1024 * 1024), 2)
+
         if progress_callback:
             progress_callback(100.0)
 
-        self.logger.info(
-            "Scan complete: %d files, %.1f MB, %d errors",
-            result.total_files,
-            result.total_size_mb,
-            len(result.errors),
-        )
         return result
+
+    def _compute_hash(self, path: Path, max_bytes: int = 1024 * 1024) -> str | None:
+        """Compute MD5 hash of the first *max_bytes* of a file."""
+        try:
+            hasher = hashlib.md5()
+            with open(path, "rb") as fh:
+                chunk = fh.read(max_bytes)
+                hasher.update(chunk)
+            return hasher.hexdigest()
+        except Exception as exc:
+            self.logger.warning("Hashing failed for %s: %s", path, exc)
+            return None
