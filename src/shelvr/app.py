@@ -36,6 +36,7 @@ from textual.widgets import (
     Switch,
     TextArea,
 )
+from textual import events
 from textual.worker import Worker, get_current_worker
 
 from shelvr.categorizer import MLEngine
@@ -370,7 +371,7 @@ class CommandPaletteScreen(ModalScreen[str | None]):
                 self.dismiss(cmd)
                 return
         self.dismiss(None)
-    def on_key(self, event) -> None:
+    def on_key(self, event: events.Key) -> None:
         if event.key == "escape":
             self.dismiss(None)
 
@@ -753,7 +754,7 @@ class ShelvrApp(App[None]):
                 id="file-pane",
             ),
             Vertical(
-                Label("📦 shelvr v3.0  |  The Intelligent File Butler", id="brand-label"),
+                Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label"),
                 Horizontal(id="path-breadcrumbs"),
                 Static("", id="profile-badge"),
                 Static("Select a file to inspect.", id="inspector-content"),
@@ -948,8 +949,7 @@ class ShelvrApp(App[None]):
             self._preview_smart_cleanup()
         elif btn == "rail-archive":
             self._preview_archive_old()
-        elif btn and btn.startswith("suggest-"):
-            self._handle_suggestion_click(btn)
+
 
     def _update_action_rail(self) -> None:
         rail = self.query_one("#action-rail", Vertical)
@@ -1181,7 +1181,7 @@ class ShelvrApp(App[None]):
                 id="file-pane",
             ),
             Vertical(
-                Label("📦 shelvr v3.0  |  The Intelligent File Butler", id="brand-label"),
+                Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label"),
                 Horizontal(id="path-breadcrumbs"),
                 Static("", id="profile-badge"),
                 Static("Select a file to inspect.", id="inspector-content"),
@@ -1376,8 +1376,7 @@ class ShelvrApp(App[None]):
             self._preview_smart_cleanup()
         elif btn == "rail-archive":
             self._preview_archive_old()
-        elif btn and btn.startswith("suggest-"):
-            self._handle_suggestion_click(btn)
+
 
     def _update_action_rail(self) -> None:
         rail = self.query_one("#action-rail", Vertical)
@@ -1648,7 +1647,6 @@ class ShelvrApp(App[None]):
 
     def watch_marked_for_deletion(self, paths: list[str]) -> None:
         self.refresh_table()
-        self._update_action_rail()
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "filter-input":
@@ -1741,14 +1739,14 @@ class ShelvrApp(App[None]):
         if self._cluster_histogram and cluster_id >= 0:
             lines.append("")
             lines.append("[b]Cluster Map:[/b]")
-            map_lines = ["[anomaly-map]"]
+            map_lines = [""]
             for cid in sorted(self._cluster_histogram.keys())[:5]:
                 marker = "✦" if cid == cluster_id else "·"
                 label = self.settings.get_cluster_label(file_info.category, cid)
                 map_lines.append(f"  {marker}  [{label}]")
             if len(self._cluster_histogram) > 5:
                 map_lines.append(f"  ... and {len(self._cluster_histogram) - 5} more clusters")
-            map_lines.append("[/anomaly-map]")
+            map_lines.append("")
             lines.extend(map_lines)
 
         self.query_one("#inspector-content", Static).update("\n".join(lines))
@@ -1860,8 +1858,11 @@ class ShelvrApp(App[None]):
 
         # Profile badge
         profile_cls = "chaotic" if "Chaotic" in self._folder_profile else "mixed" if "Mixed" in self._folder_profile else ""
-        self.query_one("#profile-badge", Static).update(f"📊 Profile: {self._folder_profile}")
-        self.query_one("#profile-badge", Static).set_classes(profile_cls)
+        badge = self.query_one("#profile-badge", Static)
+        badge.update(f"📊 Profile: {self._folder_profile}")
+        badge.remove_class("chaotic", "mixed")
+        if profile_cls:
+            badge.add_class(profile_cls)
 
         # Drift indicator
         if self._drift_delta is not None:
@@ -1964,13 +1965,6 @@ class ShelvrApp(App[None]):
             plans.append({"action": "move", "source": path, "dest": str(quarantine / Path(path).name)})
         self.push_screen(DryRunScreen(plans, title="🛡️ Quarantine Anomalies"), lambda c: self._execute_plans(plans, c))
 
-    def _handle_suggestion_click(self, btn_id: str) -> None:
-        if btn_id == "suggest-archive":
-            self._preview_archive_old()
-        elif btn_id == "suggest-cleanup":
-            self._preview_smart_cleanup()
-        elif btn_id == "suggest-quarantine":
-            self._quarantine_anomalies()
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         if event.row_key is None:
@@ -2088,7 +2082,7 @@ Environment Variables:
     parser.add_argument("--path", type=Path, help="Directory to scan (overrides SHELVR_PATH)")
     parser.add_argument("--download-models", action="store_true", help="Download ML models and exit")
     parser.add_argument("--ml", action="store_true", help="Use ML categorization on startup")
-    parser.add_argument("--version", action="version", version="%(prog)s 3.2.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 2.0.0")
     return parser.parse_args(argv)
 
 
@@ -2099,7 +2093,7 @@ def main(argv: list[str] | None = None) -> int:
         object.__setattr__(config, "target_path", args.path.expanduser())
 
     logger = setup_logging(config.log_level)
-    logger.info("shelvr v3.0 starting...")
+    logger.info("shelvr v2.0 starting...")
     logger.info("Target: %s", config.target_path)
 
     if args.download_models:
