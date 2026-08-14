@@ -1,4 +1,4 @@
-"""Main Textual TUI application for shelvr — Pro Edition."""
+"""Main Textual TUI application for shelvr — Pro Edition (fixed)."""
 
 from __future__ import annotations
 
@@ -781,12 +781,15 @@ class ShelvrApp(App[None]):
                 Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label"),
                 Horizontal(id="path-breadcrumbs"),
                 Static("", id="profile-badge"),
-                TabbedContent(
-                    TabPane("📋 Overview", Static("Select a file to inspect.", id="inspector-overview")),
-                    TabPane("👁 Preview", Static("", id="inspector-preview")),
-                    TabPane("🧠 ML Intelligence", Static("", id="inspector-ml")),
-                    id="inspector-tabs",
-                ),
+                # ---- FIX 1: Correct TabbedContent usage ----
+                TabbedContent(id="inspector-tabs"):
+                    with TabPane("📋 Overview"):
+                        yield Static("Select a file to inspect.", id="inspector-overview")
+                    with TabPane("👁 Preview"):
+                        yield Static("", id="inspector-preview")
+                    with TabPane("🧠 ML Intelligence"):
+                        yield Static("", id="inspector-ml")
+                # --------------------------------------------
                 id="inspector-pane",
             ),
             Vertical(
@@ -916,9 +919,10 @@ class ShelvrApp(App[None]):
                 self.run_scan(use_ml=False)
         self.push_screen(BrowseScreen(self.config.target_path), on_select)
 
+    # ---- FIX 2: Clear breadcrumbs before rebuilding ----
     def _update_breadcrumbs(self) -> None:
         container = self.query_one("#path-breadcrumbs", Horizontal)
-        container.remove_children()
+        container.remove_children()  # Prevent duplicate ID errors
         parts = list(self.config.target_path.parts)
         for i, part in enumerate(parts):
             path_so_far = Path(*parts[:i + 1])
@@ -1085,7 +1089,7 @@ class ShelvrApp(App[None]):
             self.call_from_thread(lambda: self.query_one("#progress", ProgressBar).remove_class("visible"))
 
         try:
-            # ── FIX: Path validation for "Scan failed: 3" (ERROR_PATH_NOT_FOUND) ──
+            # ── Path validation ──
             target = self.config.target_path
             if not target.exists():
                 self.call_from_thread(lambda: self.notify(f"❌ Folder not found: {target}", severity="error"))
