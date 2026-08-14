@@ -18,6 +18,7 @@ class Config:
     enable_hashing: bool
     safe_mode_default: bool
     github_release_url: str
+    kaggle_dataset: str
     log_level: str
 
     @classmethod
@@ -35,6 +36,10 @@ class Config:
             github_release_url=os.getenv(
                 "SHELVR_RELEASE_URL",
                 "https://github.com/ethioel/shelvr/releases/download/v2.0",
+            ),
+            kaggle_dataset=os.getenv(
+                "SHELVR_KAGGLE_DATASET",
+                "ethioel/shelvr-ensemble-model",
             ),
             log_level=os.getenv("SHELVR_LOG_LEVEL", "INFO").upper(),
         )
