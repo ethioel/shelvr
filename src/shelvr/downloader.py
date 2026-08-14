@@ -27,11 +27,13 @@ class ModelDownloader:
         base_url: str,
         models_dir: Path,
         logger: Logger,
+        kaggle_dataset: str | None = None,
         timeout: int = 120,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.models_dir = models_dir
         self.logger = logger
+        self.kaggle_dataset = kaggle_dataset
         self.timeout = timeout
 
     def _download_from_github(self, filename: str) -> Path | None:
@@ -66,11 +68,13 @@ class ModelDownloader:
             self.logger.error("kagglehub not installed. Run: pip install kagglehub")
             return False
 
+        if not self.kaggle_dataset:
+            self.logger.error("No Kaggle dataset configured")
+            return False
+
         try:
-            self.logger.info("Downloading from Kaggle dataset...")
-            dataset_path = kagglehub.dataset_download(
-                "https://www.kaggle.com/datasets/ethioel/shelvr-ensemble-model"
-            )
+            self.logger.info("Downloading from Kaggle dataset: %s", self.kaggle_dataset)
+            dataset_path = kagglehub.dataset_download(self.kaggle_dataset)
             src_path = Path(dataset_path)
 
             success = True
