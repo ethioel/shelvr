@@ -404,6 +404,13 @@ class ShelvrApp(App[None]):
         """Keyboard shortcut to open folder browser."""
         self.open_browse_screen()
 
+    def scroll_to_output(self) -> None:
+        """Snap the main panel scroll to the top so dashboard output is visible."""
+        try:
+            self.query_one("#main-panel", Container).scroll_home(animate=False)
+        except Exception:
+            pass
+
     def open_browse_screen(self) -> None:
         """Open the folder browser modal."""
         def on_folder_selected(new_path: Path) -> None:
@@ -476,6 +483,7 @@ class ShelvrApp(App[None]):
             def apply_result() -> None:
                 self.scan_result = result
                 self.marked_for_deletion = []
+                self.scroll_to_output()
 
             self.call_from_thread(apply_result)
 
@@ -488,11 +496,14 @@ class ShelvrApp(App[None]):
             )
         except FileNotFoundError as exc:
             set_status(f"❌ {exc}")
+            self.call_from_thread(self.scroll_to_output)
         except PermissionError as exc:
             set_status(f"❌ Permission denied: {exc}")
+            self.call_from_thread(self.scroll_to_output)
         except Exception as exc:
             self.logger.exception("Scan failed")
             set_status(f"❌ Scan failed: {exc}")
+            self.call_from_thread(self.scroll_to_output)
         finally:
             hide_progress()
 
@@ -683,6 +694,7 @@ class ShelvrApp(App[None]):
 
         try:
             self.scan_result.to_dataframe().to_csv(export_path, index=False)
+            self.scroll_to_output()
             self.notify(
                 f"Exported [b]{len(self.scan_result.files)}[/b] rows to [b]{filename}[/b]",
                 title="Export Complete",
@@ -735,6 +747,7 @@ class ShelvrApp(App[None]):
 
         def apply() -> None:
             self.marked_for_deletion = duplicates
+            self.scroll_to_output()
             if duplicates:
                 self.notify(
                     f"Found [b]{len(duplicates)}[/b] duplicates (kept oldest in each group)",
@@ -751,16 +764,19 @@ class ShelvrApp(App[None]):
         """Mark files older than 30 days for deletion."""
         if self.scan_result is None:
             self.query_one("#delete-list", Static).update("⚠️ No scan data. Run Scan first.")
+            self.scroll_to_output()
             return
 
         cutoff = datetime.now() - timedelta(days=30)
         old_paths = [f.path for f in self.scan_result.files if f.modified < cutoff]
         self.marked_for_deletion = old_paths
+        self.scroll_to_output()
 
     def confirm_delete(self) -> None:
         """Show confirmation modal before deleting."""
         if not self.marked_for_deletion:
             self.query_one("#delete-list", Static).update("⚠️ No files selected.")
+            self.scroll_to_output()
             return
 
         safe_mode = self.query_one("#safe-mode", Switch).value
@@ -786,6 +802,7 @@ class ShelvrApp(App[None]):
             self.query_one("#delete-list", Static).update(
                 "❌ send2trash not installed. Run: pip install send2trash"
             )
+            self.scroll_to_output()
             return
 
         success = 0
@@ -811,6 +828,7 @@ class ShelvrApp(App[None]):
                 status += f" ({', '.join(failed_names)})"
 
         self.query_one("#delete-list", Static).update(status)
+        self.scroll_to_output()
         self.notify(
             status,
             title="Cleanup Complete",
