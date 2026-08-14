@@ -17,6 +17,7 @@ from textual.screen import ModalScreen
 from textual.widgets import (
     Button,
     DataTable,
+    DirectoryTree,
     Footer,
     Header,
     Input,
@@ -86,6 +87,77 @@ class ConfirmDeleteScreen(ModalScreen[bool]):
             self.dismiss(False)
 
 
+class BrowseScreen(ModalScreen[Path]):
+    """Modal folder browser to select a new scan target."""
+
+    CSS = """
+    BrowseScreen {
+        align: center middle;
+    }
+    #browser-dialog {
+        width: 70;
+        height: 35;
+        border: thick $background 80%;
+        background: $surface;
+        padding: 1;
+    }
+    #browser-title {
+        text-align: center;
+        text-style: bold;
+        color: #cba6f7;
+        margin-bottom: 1;
+    }
+    #current-path {
+        color: #a6adc8;
+        text-style: italic;
+        text-align: center;
+        margin-bottom: 1;
+    }
+    DirectoryTree {
+        height: 1fr;
+        background: #1e1e2e;
+        border: solid #313244;
+        margin-bottom: 1;
+    }
+    #browser-btn-row {
+        grid-size: 2;
+        grid-gutter: 0 1;
+        height: auto;
+    }
+    #browser-btn-row Button {
+        width: 100%;
+    }
+    """
+
+    def __init__(self, start_path: Path) -> None:
+        super().__init__()
+        self.start_path = start_path.expanduser().resolve()
+        self._selected_path: Path = self.start_path
+
+    def compose(self) -> ComposeResult:
+        with Container(id="browser-dialog"):
+            yield Label("📂 Select Folder to Scan", id="browser-title")
+            yield Static(str(self.start_path), id="current-path")
+            yield DirectoryTree(self.start_path)
+            with Grid(id="browser-btn-row"):
+                yield Button("Cancel", variant="primary", id="browser-cancel")
+                yield Button("✅ Select Folder", variant="success", id="browser-select")
+
+    def on_mount(self) -> None:
+        tree = self.query_one(DirectoryTree)
+        tree.focus()
+
+    def on_directory_tree_directory_selected(self, event: DirectoryTree.DirectorySelected) -> None:
+        self._selected_path = event.path
+        self.query_one("#current-path", Static).update(str(event.path))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "browser-select":
+            self.dismiss(self._selected_path)
+        else:
+            self.dismiss(self.start_path)
+
+
 class ShelvrApp(App[None]):
     """The main shelvr TUI application."""
 
@@ -149,6 +221,13 @@ class ShelvrApp(App[None]):
     #brand-label {
         color: #f9e2af;
         text-style: bold;
+        text-align: center;
+        margin-bottom: 0;
+    }
+
+    #path-label {
+        color: #a6adc8;
+        text-style: italic;
         text-align: center;
         margin-bottom: 1;
     }
@@ -216,20 +295,13 @@ class ShelvrApp(App[None]):
         height: auto;
         margin: 0 0 1 0;
     }
-
-    #empty-state {
-        color: #6c7086;
-        text-align: center;
-        text-style: italic;
-        height: 100%;
-        content-align: center middle;
-    }
     """
 
     BINDINGS = [
         ("q", "quit", "Quit"),
         ("r", "scan", "Rescan"),
         ("f", "focus_filter", "Filter"),
+        ("b", "browse", "Browse Folder"),
     ]
 
     scan_result: reactive[ScanResult | None] = reactive(None)
@@ -249,6 +321,7 @@ class ShelvrApp(App[None]):
         yield Header(show_clock=True)
         yield Container(
             Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label"),
+            Static(str(self.config.target_path), id="path-label"),
             Horizontal(
                 Container(
                     Label("📂 INTELLIGENT SORTER", classes="highlight"),
@@ -294,6 +367,10 @@ class ShelvrApp(App[None]):
                         Button("🔍 Find Duplicates", id="dupes-btn", classes="ml-btn"),
                         classes="button-row",
                     ),
+                    Grid(
+                        Button("📁 Browse Folder", id="browse-btn"),
+                        classes="button-row",
+                    ),
                     ProgressBar(total=100, id="progress"),
                     Label("🏷️ shelvr · Built with ❤️ by Samuel.K", classes="footer-brand"),
                     id="main-panel",
@@ -322,6 +399,28 @@ class ShelvrApp(App[None]):
     def action_focus_filter(self) -> None:
         """Keyboard shortcut to focus filter input."""
         self.query_one("#filter-input", Input).focus()
+
+    def action_browse(self) -> None:
+        """Keyboard shortcut to open folder browser."""
+        self.open_browse_screen()
+
+    def open_browse_screen(self) -> None:
+        """Open the folder browser modal."""
+        def on_folder_selected(new_path: Path) -> None:
+            if new_path != self.config.target_path:
+                object.__setattr__(self.config, "target_path", new_path)
+                self.query_one("#path-label", Static).update(str(new_path))
+                self.notify(
+                    f"Target set to [b]{new_path.name}[/b]",
+                    title="Folder Changed",
+                    severity="information",
+                )
+                self.run_scan(use_ml=False)
+
+        self.push_screen(
+            BrowseScreen(self.config.target_path),
+            on_folder_selected,
+        )
 
     def run_scan(self, use_ml: bool = False) -> Worker[None]:
         """Trigger an asynchronous scan."""
@@ -569,6 +668,8 @@ class ShelvrApp(App[None]):
             self.export_csv()
         elif btn_id == "dupes-btn":
             self.run_duplicate_finder()
+        elif btn_id == "browse-btn":
+            self.open_browse_screen()
 
     def export_csv(self) -> None:
         """Export the current scan result to a timestamped CSV."""
