@@ -380,7 +380,7 @@ class ShelvrApp(App[None]):
         yield Footer()
 
     def on_mount(self) -> None:
-        """Initialize UI components."""
+        """Initialize UI components and ML engine if models exist."""
         table = self.query_one("#file-table", DataTable)
         table.add_columns("Name", "Size", "Modified", "Category")
         table.cursor_type = "row"
@@ -391,6 +391,8 @@ class ShelvrApp(App[None]):
         model_path = self.config.models_dir / "shelvr_stacker.joblib"
         if model_path.exists():
             self.ml_engine = MLEngine(model_path, self.logger)
+        else:
+            self.logger.info("ML models not found. Run: shelvr --download-models [--kaggle]")
 
     def action_scan(self) -> None:
         """Keyboard shortcut to scan."""
@@ -465,7 +467,7 @@ class ShelvrApp(App[None]):
 
         try:
             if self.ml_engine is None and use_ml:
-                set_status("⚠️ ML models not found. Run standard scan or download models.")
+                set_status("⚠️ ML models not found. Run: shelvr --download-models [--kaggle]")
                 hide_progress()
                 return
 
@@ -900,8 +902,9 @@ def main(argv: list[str] | None = None) -> int:
             base_url=config.github_release_url,
             models_dir=config.models_dir,
             logger=logger,
+            kaggle_dataset=config.kaggle_dataset,
         )
-        if downloader.ensure_models():
+        if downloader.ensure_models(prefer_kaggle=args.kaggle):
             logger.info("All models ready in %s", config.models_dir)
             return 0
         logger.error("Some models could not be downloaded")
