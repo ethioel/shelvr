@@ -10,5 +10,6 @@ https://www.kaggle.com/datasets/ethioel/shelvr-ensemble-model
 - shelvr_scaler.joblib
 - shelvr_kmeans.joblib
 - shelvr_label_encoder.joblib
+- selected_feature_indices.npy
 
 Place them directly inside this "models" folder.
