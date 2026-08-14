@@ -15,6 +15,7 @@ REQUIRED_MODELS = [
     "shelvr_scaler.joblib",
     "shelvr_kmeans.joblib",
     "shelvr_label_encoder.joblib",
+    "selected_feature_indices.npy",
 ]
 
 
