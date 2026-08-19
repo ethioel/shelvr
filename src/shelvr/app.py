@@ -14,8 +14,8 @@ import sys
 import uuid
 from collections import Counter
 from datetime import datetime, timedelta
-from functools import partial
 from pathlib import Path
+from typing import Any
 
 from textual import events
 from textual.app import App, ComposeResult
@@ -24,23 +24,11 @@ from textual.reactive import reactive
 from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import (
-    Button,
-    Collapsible,
-    DataTable,
-    DirectoryTree,
-    Footer,
-    Header,
-    Input,
-    Label,
-    ProgressBar,
-    Rule,
-    Static,
-    Switch,
-    TabbedContent,
-    TabPane,
-    TextArea,
+    Button, Collapsible, DataTable, DirectoryTree, Footer, Header,
+    Input, Label, ProgressBar, Rule, Static, Switch,
+    TabbedContent, TabPane, TextArea,
 )
-from textual.worker import Worker, WorkerState, get_current_worker
+from textual.worker import Worker, WorkerState
 
 from shelvr.categorizer import MLEngine
 from shelvr.config import Config
@@ -48,8 +36,6 @@ from shelvr.downloader import ModelDownloader
 from shelvr.scanner import FileScanner, FileInfo, ScanResult
 from shelvr.utils import format_size, setup_logging, truncate_name
 
-
-# ─────────────────────────── Math / ML Helpers ───────────────────────────
 
 def _entropy(counter: Counter) -> float:
     total = sum(counter.values())
@@ -75,24 +61,20 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
 def _extract_path_features(path: str) -> list[float]:
     p = Path(path)
     name = p.name
-    stem = p.stem
-    ext = p.suffix.lower()
     features = [
         len(name) / 100.0,
-        len(stem) / 100.0,
-        len(ext) / 10.0,
+        len(p.stem) / 100.0,
+        len(p.suffix.lower()) / 10.0,
         len(p.parts) / 10.0,
         sum(c.isdigit() for c in name) / max(len(name), 1),
         sum(c.isupper() for c in name) / max(len(name), 1),
         name.count("_") / 5.0,
         name.count("-") / 5.0,
         name.count(".") / 3.0,
-        hash(ext) % 1000 / 1000.0,
+        hash(p.suffix.lower()) % 1000 / 1000.0,
     ]
     return features
 
-
-# ─────────────────────────── Persistence ───────────────────────────
 
 class HistoryManager:
     def __init__(self, history_file: Path) -> None:
@@ -207,88 +189,42 @@ class ConfirmDeleteScreen(ModalScreen[bool]):
 
 
 class BrowseScreen(ModalScreen[Path]):
-    """PRO FIX: Lightweight folder picker that never freezes.
-
-    DirectoryTree blocks the main thread on large directories (>~500 entries).
-    We use os.scandir to count entries first; if too many, we fall back to
-    a simple Input-based path selector. Small directories still get the tree.
-    """
+    """PRO FIX: Input-based path selector. DirectoryTree blocks the main thread
+    on large folders because it creates a widget node for every entry during
+    compose(). An Input field is instant and works for any folder size."""
     CSS = """
     BrowseScreen { align: center middle; }
-    #browser-dialog { width: 70; height: 35; border: thick $background 80%; background: $surface; padding: 1; }
+    #browser-dialog { width: 70; height: auto; border: thick $background 80%; background: $surface; padding: 1; }
     #browser-title { text-align: center; text-style: bold; color: #cba6f7; margin-bottom: 1; }
-    #current-path { color: #a6adc8; text-style: italic; text-align: center; margin-bottom: 1; }
-    DirectoryTree { height: 1fr; background: #1e1e2e; border: solid #313244; margin-bottom: 1; }
+    #browser-hint { color: #6c7086; text-align: center; margin-bottom: 1; }
     #browser-input { margin-bottom: 1; }
     #browser-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; }
     #browser-btn-row Button { width: 100%; }
-    .browser-hint { color: #6c7086; text-align: center; margin-bottom: 1; }
     """
-    # PRO FIX: max entries before we switch from DirectoryTree to Input fallback
-    _TREE_MAX_ENTRIES = 300
-
     def __init__(self, start_path: Path) -> None:
         super().__init__()
         self.start_path = start_path.expanduser().resolve()
-        self._selected_path = self.start_path
-        self._use_tree = False
 
     def compose(self) -> ComposeResult:
         with Container(id="browser-dialog"):
             yield Label("📂 Select Folder to Scan", id="browser-title")
-            yield Static(str(self.start_path), id="current-path")
-
-            # PRO FIX: Count entries before deciding widget. os.scandir is fast
-            # and avoids creating Path objects for every entry.
-            try:
-                count = sum(1 for _ in os.scandir(self.start_path))
-                self._use_tree = count <= self._TREE_MAX_ENTRIES
-            except (OSError, PermissionError):
-                self._use_tree = False
-
-            if self._use_tree:
-                yield DirectoryTree(self.start_path)
-                yield Static(f"[dim]{count} items — click to navigate[/dim]", classes="browser-hint")
-            else:
-                yield Static(
-                    f"[yellow]⚠️ {count}+ items — tree disabled for performance.[/yellow]\n"
-                    f"[dim]Type a path below or click Cancel.[/dim]",
-                    classes="browser-hint",
-                )
-                yield Input(value=str(self.start_path), id="browser-input")
-
+            yield Static(
+                "Type a folder path below and press Select, or press Cancel.",
+                id="browser-hint",
+            )
+            yield Input(value=str(self.start_path), id="browser-input")
             with Grid(id="browser-btn-row"):
                 yield Button("Cancel", variant="primary", id="browser-cancel")
                 yield Button("✅ Select Folder", variant="success", id="browser-select")
 
     def on_mount(self) -> None:
-        if self._use_tree:
-            try:
-                self.query_one(DirectoryTree).focus()
-            except Exception:
-                pass
-        else:
-            try:
-                self.query_one("#browser-input", Input).focus()
-            except Exception:
-                pass
-
-    def on_directory_tree_directory_selected(self, event: DirectoryTree.DirectorySelected) -> None:
-        self._selected_path = event.path
-        self.query_one("#current-path", Static).update(str(event.path))
-
-    def on_directory_tree_file_selected(self, event: DirectoryTree.FileSelected) -> None:
-        self._selected_path = Path(event.path).parent
-        self.query_one("#current-path", Static).update(str(self._selected_path))
+        self.query_one("#browser-input", Input).focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "browser-select":
-            if not self._use_tree:
-                # Read from Input fallback
-                raw = self.query_one("#browser-input", Input).value.strip()
-                if raw:
-                    self._selected_path = Path(raw).expanduser().resolve()
-            self.dismiss(self._selected_path)
+            raw = self.query_one("#browser-input", Input).value.strip()
+            path = Path(raw).expanduser().resolve() if raw else self.start_path
+            self.dismiss(path)
         else:
             self.dismiss(self.start_path)
 
@@ -316,10 +252,8 @@ class DryRunScreen(ModalScreen[bool]):
                 if p["action"] == "move": lines.append(f"[dry-move]📦 MOVE[/] {src} → {dest}")
                 elif p["action"] == "delete": lines.append(f"[dry-delete]🗑️ DELETE[/] {src}")
                 elif p["action"] == "archive": lines.append(f"[dry-archive]📦 ARCHIVE[/] {src} → {dest}")
-            if len(self.plans) > 100: lines.append(f"
-... and {len(self.plans) - 100} more")
-            yield Static("
-".join(lines) if lines else "No actions planned.", id="dry-list")
+            if len(self.plans) > 100: lines.append(f"\n... and {len(self.plans) - 100} more")
+            yield Static("\n".join(lines) if lines else "No actions planned.", id="dry-list")
             with Grid(id="dry-btn-row"):
                 yield Button("❌ Cancel", variant="primary", id="dry-cancel")
                 yield Button("✅ Execute", variant="success", id="dry-execute")
@@ -377,8 +311,7 @@ class RelatedFilesScreen(ModalScreen[None]):
                 cls = "rel-high" if pct >= 80 else "rel-mid" if pct >= 50 else "rel-low"
                 bar = "█" * (pct // 10) + "░" * (10 - pct // 10)
                 lines.append(f"[{cls}]{bar} {pct}%  {Path(path).name}[/]")
-            yield Static("
-".join(lines) if lines else "No related files found.", id="rel-list")
+            yield Static("\n".join(lines) if lines else "No related files found.", id="rel-list")
             yield Button("Close", id="rel-close")
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(None)
@@ -411,15 +344,13 @@ class CommandPaletteScreen(ModalScreen[str | None]):
         with Container(id="cp-dialog"):
             yield Label("⌘ Command Palette", id="cp-title")
             yield Input(placeholder="Type a command...", id="cp-input")
-            yield Static("
-".join(f"  {icon}  {name}" for _, icon, name in self.COMMANDS), id="cp-list")
+            yield Static("\n".join(f"  {icon}  {name}" for _, icon, name in self.COMMANDS), id="cp-list")
     def on_mount(self) -> None:
         self.query_one("#cp-input", Input).focus()
     def on_input_changed(self, event: Input.Changed) -> None:
         q = event.value.lower()
         filtered = [(cmd, icon, name) for cmd, icon, name in self.COMMANDS if q in name.lower() or q in cmd.lower()]
-        self.query_one("#cp-list", Static).update("
-".join(f"  {icon}  {name}" for _, icon, name in filtered) if filtered else "  No matches.")
+        self.query_one("#cp-list", Static).update("\n".join(f"  {icon}  {name}" for _, icon, name in filtered) if filtered else "  No matches.")
     def on_input_submitted(self, event: Input.Submitted) -> None:
         q = event.value.lower().strip().replace(" ", "_")
         for cmd, _, _ in self.COMMANDS:
@@ -554,8 +485,7 @@ class SettingsScreen(ModalScreen[None]):
         with Container(id="settings-dialog"):
             yield Label("⚙️ Settings", id="settings-title")
             yield Label("🚫 Ignore Patterns (one per line):")
-            yield TextArea("
-".join(self._settings.ignore_patterns), id="ignore-text")
+            yield TextArea("\n".join(self._settings.ignore_patterns), id="ignore-text")
             yield Label("🎯 Custom Rules (JSON):")
             yield TextArea(json.dumps(self._settings.custom_rules, indent=2), id="rules-text")
             yield Label("📦 Archive Path:")
@@ -638,16 +568,13 @@ class ShelvrApp(App[None]):
     CSS = """
     Screen { background: #11111b; }
 
-    /* ── Toolbar ── */
     #toolbar {
         height: auto; padding: 0 1; background: #181825; border-bottom: solid #313244;
     }
     #toolbar Button { width: auto; min-width: 12; margin: 0 1 0 0; height: 3; color: #1e1e2e; content-align: center middle; }
 
-    /* ── Bento Grid ── */
     #bento-grid { height: 1fr; }
 
-    /* ── Left: File Table (40%) ── */
     #file-pane {
         width: 40%; min-width: 32; border-right: solid #313244;
         background: #181825; padding: 1;
@@ -665,7 +592,6 @@ class ShelvrApp(App[None]):
     .anomaly-row { color: #f38ba8; }
     .rare-row { color: #fab387; }
 
-    /* ── Center: Inspector (35%) ── */
     #inspector-pane {
         width: 35%; min-width: 30; border-right: solid #313244;
         background: #1e1e2e; padding: 1; overflow-y: auto;
@@ -695,7 +621,6 @@ class ShelvrApp(App[None]):
     #anomaly-map .map-you { color: #f38ba8; text-style: bold; }
     #anomaly-map .map-cluster { color: #89b4fa; }
 
-    /* TabbedContent */
     TabbedContent { height: 1fr; }
     TabbedContent > .tabbed-content { background: #1e1e2e; border: solid #313244; }
     TabPane { padding: 0; }
@@ -708,7 +633,6 @@ class ShelvrApp(App[None]):
     Tabs > .tabs--tab-active { background: #1e1e2e; color: #cba6f7; text-style: bold; }
     Tabs > .tabs--underline { background: #cba6f7; }
 
-    /* ── Right: Context Rail (25%) ── */
     #context-rail {
         width: 25%; min-width: 24; background: #181825; padding: 1; overflow-y: auto;
     }
@@ -721,7 +645,6 @@ class ShelvrApp(App[None]):
     #context-rail .rail-card-actions { height: auto; margin-top: 1; }
     #context-rail .rail-card-actions Button { width: auto; min-width: 10; height: 2; margin: 0 1 0 0; }
 
-    /* Suggestion Cards */
     .suggestion-card {
         background: #1e1e2e; border: solid #313244; padding: 0 1; margin-bottom: 1;
     }
@@ -778,11 +701,6 @@ class ShelvrApp(App[None]):
         ("u", "show_uncertain_only", "Uncertain"),
     ]
 
-    # PRO FIX: Hard cap on files rendered in the UI. DataTable becomes unusably
-    # slow beyond ~2000 rows. The scanner already caps at 5000; we cap the UI
-    # at 1500 to keep frame times under 16ms.
-    MAX_UI_FILES: int = 1500
-
     scan_result: reactive[ScanResult | None] = reactive(None)
     marked_for_deletion: reactive[list[str]] = reactive([])
     recursive_scan: reactive[bool] = reactive(False)
@@ -805,6 +723,7 @@ class ShelvrApp(App[None]):
         self._sort_reverse: bool = True
         self._highlighted_path: str | None = None
 
+        # Analysis state (populated by worker)
         self._cluster_map: dict[str, int] = {}
         self._anomaly_paths: set[str] = set()
         self._anomaly_scores: dict[str, float] = {}
@@ -817,10 +736,10 @@ class ShelvrApp(App[None]):
         self._drift_delta: float | None = None
         self._cluster_histogram: dict[str, int] = {}
 
+        # PRO FIX: batch loading state for DataTable
+        self._pending_table_files: list[FileInfo] = []
+        self._table_batch_size: int = 500
 
-    # ───────────────────────────────────────────────
-    # COMPOSE
-    # ───────────────────────────────────────────────
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -869,10 +788,6 @@ class ShelvrApp(App[None]):
 
         yield Footer()
 
-    # ───────────────────────────────────────────────
-    # Lifecycle
-    # ───────────────────────────────────────────────
-
     def on_mount(self) -> None:
         self.logger.info("shelvr v2.0 starting...")
         self.logger.info("Target: %s", self.config.target_path)
@@ -882,19 +797,10 @@ class ShelvrApp(App[None]):
         self._update_dashboard()
         self._update_suggestion_cards()
 
-    # ───────────────────────────────────────────────
-    # Container Drain Helper
-    # ───────────────────────────────────────────────
-
     def _drain_container(self, widget_id: str) -> None:
-        """Fully remove all children from a container so IDs can be reused."""
         container = self.query_one(widget_id, Widget)
         while container.children:
             container.children[0].remove()
-
-    # ───────────────────────────────────────────────
-    # Breadcrumbs
-    # ───────────────────────────────────────────────
 
     def _update_breadcrumbs(self) -> None:
         self._drain_container("#path-breadcrumbs")
@@ -912,7 +818,6 @@ class ShelvrApp(App[None]):
             path_so_far = path_so_far / part
 
     def _update_action_rail(self) -> None:
-        """Rebuild the Quick Actions rail based on current file selection."""
         self._drain_container("#action-rail")
         rail = self.query_one("#action-rail", Vertical)
         if self._highlighted_path and self.scan_result:
@@ -925,7 +830,6 @@ class ShelvrApp(App[None]):
             rail.mount(Static("Select a file for quick actions.", classes="rail-card-desc"))
 
     def _update_suggestion_cards(self) -> None:
-        """Rebuild suggestion cards in the right pane."""
         self._drain_container("#suggestions-list")
         cards = self.query_one("#suggestions-list", Vertical)
         if not self.scan_result:
@@ -989,8 +893,6 @@ class ShelvrApp(App[None]):
         if self._drift_delta is not None:
             arrow = "📈" if self._drift_delta > 0.1 else "📉" if self._drift_delta < -0.1 else "➡️"
             lines.append(f"[b]Drift:[/b] {arrow} {abs(self._drift_delta):.2f}")
-        if self.scan_result.truncated:
-            lines.append(f"[yellow]⚠️ Truncated to {self.MAX_UI_FILES} files[/yellow]")
         self.query_one("#stats-content", Static).update("
 ".join(lines))
 
@@ -1056,7 +958,7 @@ class ShelvrApp(App[None]):
         return (kl_p + kl_q) / 2
 
     # ───────────────────────────────────────────────
-    # Table & Data  (PRO FIX: capped rows)
+    # Table & Data  (PRO FIX: batch loading)
     # ───────────────────────────────────────────────
 
     def _load_table(self) -> None:
@@ -1065,22 +967,29 @@ class ShelvrApp(App[None]):
         table.cursor_type = "row"
 
     def _populate_table(self) -> None:
+        """Start batched table loading. All rows are added via call_after_refresh
+        in chunks so the event loop never blocks — keeps UI responsive for any
+        number of files."""
         table = self.query_one("#file-table", DataTable)
         table.clear()
         if not self.scan_result:
             return
+
         files = self.scan_result.files
         if self.show_only_anomalies:
             files = [f for f in files if f.path in self._anomaly_paths]
         elif self.show_only_uncertain:
             files = [f for f in files if self._confidence_map.get(f.path, 1.0) < 0.5]
 
-        # PRO FIX: Cap rows to prevent DataTable from freezing the UI.
-        # DataTable.add_row() is O(n) per call; 10,000 rows = minutes of freeze.
-        total_matching = len(files)
-        display_files = files[:self.MAX_UI_FILES]
+        self._pending_table_files = files
+        self._load_table_batch(table, 0)
 
-        for f in display_files:
+    def _load_table_batch(self, table: DataTable, start: int) -> None:
+        """Add one chunk of rows, then schedule the next chunk via
+        call_after_refresh so the event loop stays alive."""
+        end = min(start + self._table_batch_size, len(self._pending_table_files))
+        for i in range(start, end):
+            f = self._pending_table_files[i]
             mod_str = f.modified.strftime("%Y-%m-%d %H:%M") if isinstance(f.modified, datetime) else str(f.modified)
             table.add_row(
                 truncate_name(f.name, 30),
@@ -1089,13 +998,12 @@ class ShelvrApp(App[None]):
                 mod_str,
                 key=f.path,
             )
-
-        # Add a truncation row if we hit the cap
-        if total_matching > self.MAX_UI_FILES:
-            table.add_row(
-                f"[yellow]… {total_matching - self.MAX_UI_FILES} more[/yellow]",
-                "", "", "",
-                key="__truncated__",
+        if end < len(self._pending_table_files):
+            # Schedule next batch after the screen refreshes — keeps UI responsive
+            self.call_after_refresh(self._load_table_batch, table, end)
+        else:
+            self.query_one("#status-text", Static).update(
+                f"✅ Loaded {len(self._pending_table_files)} files"
             )
 
     def _update_inspector(self, file_path: str) -> None:
@@ -1177,7 +1085,7 @@ class ShelvrApp(App[None]):
 
 
     # ───────────────────────────────────────────────
-    # Scanning  (PRO FIX: capped + truncated handling)
+    # Scanning  (PRO FIX: worker does analysis too)
     # ───────────────────────────────────────────────
 
     def run_scan(self, use_ml: bool = False) -> None:
@@ -1185,15 +1093,22 @@ class ShelvrApp(App[None]):
         bar = self.query_one("#progress", ProgressBar)
         bar.update(progress=0, total=100)
 
-        def do_scan() -> ScanResult | None:
+        def do_scan() -> tuple[ScanResult | None, dict[str, Any] | None]:
+            """Run scan + post-analysis entirely in the worker thread.
+            The main thread receives pre-computed data and only does UI work."""
             try:
-                return self.scanner.scan(
+                result = self.scanner.scan(
                     use_ml=use_ml,
                     recursive=self.recursive_scan,
                 )
+                if result is None or not result.files:
+                    return result, None
+                # Run heavy analysis here, not on the main thread
+                analysis = self._analyze_scan_result(result, self.settings, self.history)
+                return result, analysis
             except Exception as e:
                 self.logger.error("Scan worker crashed: %s", e)
-                return None
+                return None, None
 
         self.run_worker(do_scan, thread=True, group="scan", exclusive=True)
 
@@ -1201,64 +1116,88 @@ class ShelvrApp(App[None]):
         if event.worker.group != "scan":
             return
         if event.worker.state == WorkerState.SUCCESS:
-            result = event.worker.result
+            result, analysis = event.worker.result
             if result is None:
                 self.query_one("#status-text", Static).update("❌ Scan failed (see logs)")
                 self.notify("Scan failed. Check logs for details.", severity="error")
                 return
+
             self.scan_result = result
-            self._post_scan_analysis(result)
+            # Unpack pre-computed analysis from worker
+            if analysis:
+                self._cluster_map = analysis.get("cluster_map", {})
+                self._anomaly_paths = set(analysis.get("anomaly_paths", []))
+                self._anomaly_scores = analysis.get("anomaly_scores", {})
+                self._confidence_map = analysis.get("confidence_map", {})
+                self._cleanup_scores = analysis.get("cleanup_scores", {})
+                self._anomaly_reasons = analysis.get("anomaly_reasons", {})
+                self._file_features = analysis.get("file_features", {})
+                self._folder_entropy = analysis.get("folder_entropy", 0.0)
+                self._folder_profile = analysis.get("folder_profile", "")
+                self._drift_delta = analysis.get("drift_delta")
+                self._cluster_histogram = analysis.get("cluster_histogram", {})
+
+            # PRO FIX: batch-populate table so UI never freezes
             self._populate_table()
             self._update_dashboard()
             self._update_profile_badge()
             self._update_anomaly_map()
             self._update_suggestion_cards()
-            msg = f"✅ Scanned {len(result.files)} files"
-            if result.truncated:
-                msg += " (truncated)"
-                self.notify(
-                    f"Directory is huge — showing first {len(result.files)} files. "
-                    "Use filters or recursive mode for subfolders.",
-                    severity="warning",
-                )
-            self.query_one("#status-text", Static).update(msg)
+            self.query_one("#status-text", Static).update(f"✅ Scanned {len(result.files)} files")
             self.query_one("#progress", ProgressBar).update(progress=100)
+
         elif event.worker.state == WorkerState.ERROR:
             self.query_one("#status-text", Static).update("❌ Scan failed")
             error_msg = str(event.worker.error) if event.worker.error else "Unknown error"
             self.notify(f"Scan failed: {error_msg}", severity="error")
 
-    def _post_scan_analysis(self, result: ScanResult) -> None:
-        if not result.files:
-            return
+    @staticmethod
+    def _analyze_scan_result(result: ScanResult, settings: AppSettings, history: HistoryManager) -> dict[str, Any]:
+        """Run entirely in the worker thread. Computes all ML/analysis state
+        so the main thread only has to assign it and update widgets."""
+        analysis: dict[str, Any] = {
+            "cluster_map": {},
+            "anomaly_paths": [],
+            "anomaly_scores": {},
+            "confidence_map": {},
+            "cleanup_scores": {},
+            "anomaly_reasons": {},
+            "file_features": {},
+            "folder_entropy": 0.0,
+            "folder_profile": "",
+            "drift_delta": None,
+            "cluster_histogram": {},
+        }
 
-        # Filter ignored files
-        files = [f for f in result.files if not self.settings.is_ignored(f.path)]
+        if not result.files:
+            return analysis
+
+        # Filter ignored
+        files = [f for f in result.files if not settings.is_ignored(f.path)]
         result.files = files
         result.total_files = len(files)
         result.total_size_bytes = sum(f.size_bytes for f in files)
         result.total_size_mb = round(result.total_size_bytes / (1024 * 1024), 2)
 
         if not files:
-            return
+            return analysis
 
-        # PRO FIX: Only analyze first MAX_UI_FILES for anomaly detection.
-        # Computing centroids and pairwise distances for 10k files is O(n²)
-        # and would freeze the main thread for seconds.
-        analysis_files = files[:self.MAX_UI_FILES]
+        # Feature extraction + default confidence
+        analysis["file_features"] = {f.path: _extract_path_features(f.path) for f in files}
+        analysis["confidence_map"] = {f.path: 1.0 for f in files}
 
-        self._file_features = {f.path: _extract_path_features(f.path) for f in analysis_files}
-        self._confidence_map = {f.path: 1.0 for f in files}  # all files get default
-
-        if len(analysis_files) > 5:
-            features = list(self._file_features.values())
-            centroid = [sum(feat[i] for feat in features) / len(features) for i in range(len(features[0]))]
-            for f in analysis_files:
-                dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(self._file_features[f.path], centroid)))
+        # Anomaly detection: O(n) centroid distance (not O(n²) pairwise)
+        if len(files) > 5:
+            features = list(analysis["file_features"].values())
+            dim = len(features[0])
+            centroid = [sum(feat[i] for feat in features) / len(features) for i in range(dim)]
+            for f in files:
+                dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(analysis["file_features"][f.path], centroid)))
                 if dist > 1.5:
-                    self._anomaly_paths.add(f.path)
+                    analysis["anomaly_paths"].append(f.path)
 
-        for f in analysis_files:
+        # Cleanup scores
+        for f in files:
             score = 0.0
             if f.category in {"temp", "cache", "log"}:
                 score += 40
@@ -1267,20 +1206,51 @@ class ShelvrApp(App[None]):
             age_days = (datetime.now() - f.modified).days if isinstance(f.modified, datetime) else 0
             if age_days > 365:
                 score += 30
-            self._cleanup_scores[f.path] = min(score, 100)
+            analysis["cleanup_scores"][f.path] = min(score, 100)
 
+        # Clustering by category
         cats = Counter(f.category for f in files)
-        self._cluster_map = {}
         cid_map = {cat: i for i, cat in enumerate(cats.keys())}
         for f in files:
-            self._cluster_map[f.path] = cid_map.get(f.category, 0)
+            analysis["cluster_map"][f.path] = cid_map.get(f.category, 0)
 
-        last_hist = self.history.get_last_histogram()
+        # Drift detection
+        last_hist = history.get_last_histogram()
         if last_hist:
-            self._drift_delta = self._compute_js_divergence(cats, last_hist)
+            analysis["drift_delta"] = ShelvrApp._compute_js_divergence_static(cats, last_hist)
 
-        current_hist = dict(cats)
-        self.history.add("scan", [f.path for f in files], metadata={"cluster_histogram": current_hist})
+        analysis["cluster_histogram"] = dict(cats)
+        history.add("scan", [f.path for f in files], metadata={"cluster_histogram": dict(cats)})
+
+        # Folder entropy / profile
+        ent = _entropy(cats)
+        analysis["folder_entropy"] = ent
+        if ent < 0.3:
+            analysis["folder_profile"] = "🎯 Focused Workspace"
+        elif ent < 0.7:
+            analysis["folder_profile"] = "🌈 Mixed Content"
+        else:
+            analysis["folder_profile"] = "🌪️ Chaotic Dump"
+
+        return analysis
+
+    @staticmethod
+    def _compute_js_divergence_static(p: Counter, q: dict[str, int]) -> float:
+        all_keys = set(p.keys()) | set(q.keys())
+        p_total = sum(p.values())
+        q_total = sum(q.values())
+        if p_total == 0 or q_total == 0:
+            return 0.0
+        m = {}
+        for k in all_keys:
+            p_k = p.get(k, 0) / p_total
+            q_k = q.get(k, 0) / q_total
+            m[k] = (p_k + q_k) / 2
+        kl_p = sum((p.get(k, 0) / p_total) * math.log2((p.get(k, 0) / p_total) / m[k])
+                   for k in all_keys if p.get(k, 0) > 0 and m[k] > 0)
+        kl_q = sum((q.get(k, 0) / q_total) * math.log2((q.get(k, 0) / q_total) / m[k])
+                   for k in all_keys if q.get(k, 0) > 0 and m[k] > 0)
+        return (kl_p + kl_q) / 2
 
 
     # ───────────────────────────────────────────────
@@ -1452,7 +1422,6 @@ class ShelvrApp(App[None]):
         if event.row_key is None:
             return
         new_path = str(event.row_key.value) if event.row_key.value else None
-        # PRO FIX: skip rebuild if we haven't actually changed files
         if new_path == self._highlighted_path:
             return
         self._highlighted_path = new_path
