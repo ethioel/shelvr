@@ -1116,7 +1116,7 @@ class ShelvrApp(App[None]):
 
         def do_scan() -> ScanResult:
             return self.scanner.scan(
-                path=self.config.target_path,
+                self.config.target_path,
                 recursive=self.recursive_scan,
                 ignore_patterns=self.settings.ignore_patterns,
             )
