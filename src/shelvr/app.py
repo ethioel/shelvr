@@ -753,6 +753,7 @@ class ShelvrApp(App[None]):
         self._drift_delta: float | None = None
         self._cluster_histogram: dict[str, int] = {}
 
+
     # ───────────────────────────────────────────────
     # COMPOSE – FIXED: pure `with` blocks, no mixing
     # ───────────────────────────────────────────────
@@ -822,20 +823,34 @@ class ShelvrApp(App[None]):
         self._update_suggestion_cards()
 
     # ───────────────────────────────────────────────
-    # Breadcrumbs – FIXED: clear before rebuild
+    # Container Drain Helper  (NUCLEAR FIX)
+    # ───────────────────────────────────────────────
+
+    def _drain_container(self, widget_id: str) -> None:
+        """Fully remove all children from a container so IDs can be reused.
+
+        NUCLEAR FIX: ``for child in list(container.children): child.remove()``
+        leaves stale references in Textual's internal ``_nodes_by_id`` registry
+        under Python 3.14 + certain Textual versions.  Draining via the live
+        ``children`` view guarantees zero orphans.
+        """
+        container = self.query_one(widget_id, Container)
+        while container.children:
+            container.children[0].remove()
+
+    # ───────────────────────────────────────────────
+    # Breadcrumbs – FIXED: drain before rebuild
     # ───────────────────────────────────────────────
 
     def _update_breadcrumbs(self) -> None:
-        container = self.query_one("#path-breadcrumbs", Horizontal)
-        # Remove all children - use while loop for reliability
-        while container.children:
-            container.children[0].remove()
+        self._drain_container("#path-breadcrumbs")
 
         parts = list(self.config.target_path.parts)
         if not parts:
             parts = ["."]
 
         path_so_far = Path(parts[0])
+        container = self.query_one("#path-breadcrumbs", Horizontal)
         for i, part in enumerate(parts):
             btn = Button(part, classes="breadcrumb-btn -style-default")
             btn._bc_index = i  # Store index as custom attr, no ID needed
@@ -845,23 +860,25 @@ class ShelvrApp(App[None]):
             path_so_far = path_so_far / part
 
     def _update_action_rail(self) -> None:
+        """Rebuild the Quick Actions rail based on current file selection."""
+        self._drain_container("#action-rail")
         rail = self.query_one("#action-rail", Vertical)
-        for child in list(rail.children):
-            child.remove()
 
         if self._highlighted_path and self.scan_result:
             rail.mount(Button("🗑️ Delete", id="act-delete", variant="error"))
             rail.mount(Button("✏️ Rename", id="act-rename"))
             rail.mount(Button("🔗 Related", id="act-related"))
             if self._highlighted_path in self._anomaly_paths:
-                rail.mount(Button("🛡️ Quarantine", id="act-quarantine", variant="warning"))
+                rail.mount(
+                    Button("🛡️ Quarantine", id="act-quarantine", variant="warning")
+                )
         else:
             rail.mount(Static("Select a file for quick actions.", classes="rail-card-desc"))
 
     def _update_suggestion_cards(self) -> None:
+        """Rebuild suggestion cards in the right pane."""
+        self._drain_container("#suggestions-list")
         cards = self.query_one("#suggestions-list", Vertical)
-        for child in list(cards.children):
-            child.remove()
 
         if not self.scan_result:
             cards.mount(Static(
@@ -904,6 +921,7 @@ class ShelvrApp(App[None]):
                 classes="suggestion-card",
             )
             cards.mount(card)
+
 
     def _update_dashboard(self) -> None:
         if not self.scan_result:
@@ -1059,7 +1077,8 @@ class ShelvrApp(App[None]):
 
         preview = self.query_one("#inspector-preview", Static)
         try:
-            if file_info.size < 1024 * 1024:
+            # FIX: use size_bytes instead of non-existent size
+            if file_info.size_bytes < 1024 * 1024:
                 content = Path(file_info.path).read_text(errors="replace")[:2000]
                 preview.update(f"```\n{content}\n```")
             else:
@@ -1292,6 +1311,7 @@ class ShelvrApp(App[None]):
 
     def action_toggle_cluster_view(self) -> None:
         self.action_toggle_cluster()
+
 
     # ───────────────────────────────────────────────
     # Callbacks
