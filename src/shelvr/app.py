@@ -828,9 +828,6 @@ class ShelvrApp(App[None]):
         path_so_far = Path(parts[0])
         for i, part in enumerate(parts):
             btn = Button(part, id=f"bc-{i}", classes="-style-default")
-            btn.styles.color = "#6c7086"
-            btn.styles.border = "none"
-            btn.styles.margin = (0, 0, 0, 0)
             container.mount(btn)
             if i < len(parts) - 1:
                 container.mount(Static(" / ", classes="breadcrumb-sep"))
@@ -891,12 +888,13 @@ class ShelvrApp(App[None]):
             suggestions.append(("✅ Folder looks healthy", "No immediate action needed.", "suggest-none"))
 
         for title, desc, action_id in suggestions:
-            with Vertical(classes="suggestion-card"):
-                yield Static(f"[b]{title}[/b]", classes="suggestion-card-title")
-                yield Static(desc, classes="suggestion-card-desc")
-                yield Button("Review →", id=action_id, variant="primary")
-            # Note: since we're in a method (not compose), we use mount instead of yield
-            # So we need to rebuild this differently
+            card = Vertical(
+                Static(f"[b]{title}[/b]", classes="suggestion-card-title"),
+                Static(desc, classes="suggestion-card-desc"),
+                Button("Review →", id=action_id, variant="primary"),
+                classes="suggestion-card",
+            )
+            cards.mount(card)
 
     def _update_dashboard(self) -> None:
         if not self.scan_result:
@@ -1282,7 +1280,7 @@ class ShelvrApp(App[None]):
 
     def _on_browse_select(self, new_path: Path) -> None:
         if new_path != self.config.target_path:
-            self.config = new_path  # type: ignore[assignment]
+            object.__setattr__(self.config, "target_path", new_path)
             self._update_breadcrumbs()
             self.notify(f"Target: {new_path.name}", title="Folder Changed")
             self.run_scan(use_ml=False)
