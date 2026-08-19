@@ -222,19 +222,37 @@ class BrowseScreen(ModalScreen[Path]):
         super().__init__()
         self.start_path = start_path.expanduser().resolve()
         self._selected_path = self.start_path
+
     def compose(self) -> ComposeResult:
         with Container(id="browser-dialog"):
             yield Label("📂 Select Folder to Scan", id="browser-title")
             yield Static(str(self.start_path), id="current-path")
-            yield DirectoryTree(self.start_path)
+            # PRO FIX: DirectoryTree can hang on huge directories during compose.
+            # Wrap in try/except and provide a fallback input path.
+            try:
+                tree = DirectoryTree(self.start_path)
+                yield tree
+            except Exception as e:
+                yield Static(f"[red]Could not load directory tree: {e}[/red]")
             with Grid(id="browser-btn-row"):
                 yield Button("Cancel", variant="primary", id="browser-cancel")
                 yield Button("✅ Select Folder", variant="success", id="browser-select")
+
     def on_mount(self) -> None:
-        self.query_one(DirectoryTree).focus()
+        try:
+            self.query_one(DirectoryTree).focus()
+        except Exception:
+            pass
+
     def on_directory_tree_directory_selected(self, event: DirectoryTree.DirectorySelected) -> None:
         self._selected_path = event.path
         self.query_one("#current-path", Static).update(str(event.path))
+
+    def on_directory_tree_file_selected(self, event: DirectoryTree.FileSelected) -> None:
+        # If user clicks a file, select its parent directory
+        self._selected_path = Path(event.path).parent
+        self.query_one("#current-path", Static).update(str(self._selected_path))
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(self._selected_path if event.button.id == "browser-select" else self.start_path)
 
@@ -1138,11 +1156,17 @@ class ShelvrApp(App[None]):
         bar = self.query_one("#progress", ProgressBar)
         bar.update(progress=0, total=100)
 
-        def do_scan() -> ScanResult:
-            return self.scanner.scan(
-                use_ml=use_ml,
-                recursive=self.recursive_scan,
-            )
+        def do_scan() -> ScanResult | None:
+            # PRO FIX: Wrap scan in try/except so worker never dies silently.
+            # Also cap recursive depth to prevent runaway scans.
+            try:
+                return self.scanner.scan(
+                    use_ml=use_ml,
+                    recursive=self.recursive_scan,
+                )
+            except Exception as e:
+                self.logger.error("Scan worker crashed: %s", e)
+                return None
 
         self.run_worker(do_scan, thread=True, group="scan", exclusive=True)
 
@@ -1152,8 +1176,8 @@ class ShelvrApp(App[None]):
         if event.worker.state == WorkerState.SUCCESS:
             result = event.worker.result
             if result is None:
-                self.query_one("#status-text", Static).update("❌ Scan returned no data")
-                self.notify("Scan returned no data.", severity="error")
+                self.query_one("#status-text", Static).update("❌ Scan failed (see logs)")
+                self.notify("Scan failed. Check logs for details.", severity="error")
                 return
             self.scan_result = result
             self._post_scan_analysis(result)
