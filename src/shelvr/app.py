@@ -834,7 +834,7 @@ class ShelvrApp(App[None]):
         under Python 3.14 + certain Textual versions.  Draining via the live
         ``children`` view guarantees zero orphans.
         """
-        container = self.query_one(widget_id, Container)
+        container = self.query_one(widget_id, Widget)
         while container.children:
             container.children[0].remove()
 
