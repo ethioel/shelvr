@@ -827,8 +827,9 @@ class ShelvrApp(App[None]):
 
     def _update_breadcrumbs(self) -> None:
         container = self.query_one("#path-breadcrumbs", Horizontal)
-        for child in list(container.children):
-            child.remove()
+        # Remove all children - use while loop for reliability
+        while container.children:
+            container.children[0].remove()
 
         parts = list(self.config.target_path.parts)
         if not parts:
@@ -836,7 +837,8 @@ class ShelvrApp(App[None]):
 
         path_so_far = Path(parts[0])
         for i, part in enumerate(parts):
-            btn = Button(part, id=f"bc-{i}", classes="-style-default")
+            btn = Button(part, classes="breadcrumb-btn -style-default")
+            btn._bc_index = i  # Store index as custom attr, no ID needed
             container.mount(btn)
             if i < len(parts) - 1:
                 container.mount(Static(" / ", classes="breadcrumb-sep"))
@@ -1367,12 +1369,13 @@ class ShelvrApp(App[None]):
         if not btn_id:
             return
 
-        if btn_id.startswith("bc-"):
-            idx = int(btn_id.split("-")[1])
-            parts = list(self.config.target_path.parts)
-            if idx < len(parts):
-                new_path = Path(*parts[:idx + 1])
-                self._on_browse_select(new_path)
+        if "breadcrumb-btn" in event.button.classes:
+            idx = getattr(event.button, "_bc_index", None)
+            if idx is not None:
+                parts = list(self.config.target_path.parts)
+                if idx < len(parts):
+                    new_path = Path(*parts[:idx + 1])
+                    self._on_browse_select(new_path)
 
         elif btn_id == "scan-btn":
             self.run_scan(use_ml=False)
