@@ -739,7 +739,7 @@ class ShelvrApp(App[None]):
         self._drift_delta: float | None = None
         self._cluster_histogram: dict[str, int] = {}
 
-       def compose(self) -> ComposeResult:
+        def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         
         # Toolbar
