@@ -687,8 +687,7 @@ class ShelvrApp(App[None]):
         text-style: bold;
     }
 
-    #progress { margin-top: 1; display: none; }
-    #progress.visible { display: block; }
+    #progress { margin-top: 1; }
 
     Button { background: #89b4fa; color: #1e1e2e; content-align: center middle; }
     Button:hover { background: #74c7ec; }
@@ -1077,13 +1076,20 @@ class ShelvrApp(App[None]):
         overview.update("\n".join(lines))
 
         preview = self.query_one("#inspector-preview", Static)
+        # PRO FIX: Never read file contents synchronously on the main thread.
+        # Reading disk on every RowHighlighted blocks the UI for large/binary
+        # files and network drives. Preview is now metadata-only; full preview
+        # can be added later via a worker thread if needed.
         try:
-            # FIX: use size_bytes instead of non-existent size
             if file_info.size_bytes < 1024 * 1024:
-                content = Path(file_info.path).read_text(errors="replace")[:2000]
-                preview.update(f"```\n{content}\n```")
+                preview.update(
+                    f"[i]Preview stub[/i]\n"
+                    f"Size: {file_info.size_human} | "
+                    f"Type: {file_info.category}\n"
+                    f"[dim]Press 'o' to open file[/dim]"
+                )
             else:
-                preview.update("[i]File too large to preview.[/i]")
+                preview.update("[i]File too large to preview (>1 MB). Press 'o' to open.[/i]")
         except Exception:
             preview.update("[i]Cannot preview this file type.[/i]")
 
@@ -1129,7 +1135,8 @@ class ShelvrApp(App[None]):
 
     def run_scan(self, use_ml: bool = False) -> None:
         self.query_one("#status-text", Static).update("🔍 Scanning...")
-        self.query_one("#progress", ProgressBar).update(progress=0)
+        bar = self.query_one("#progress", ProgressBar)
+        bar.update(progress=0, total=100)
 
         def do_scan() -> ScanResult:
             return self.scanner.scan(
@@ -1380,7 +1387,12 @@ class ShelvrApp(App[None]):
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         if event.row_key is None:
             return
-        self._highlighted_path = str(event.row_key.value) if event.row_key.value else None
+        new_path = str(event.row_key.value) if event.row_key.value else None
+        # PRO FIX: skip rebuild if we haven't actually changed files — prevents
+        # DOM thrash and blocking I/O when arrow-keying rapidly through rows.
+        if new_path == self._highlighted_path:
+            return
+        self._highlighted_path = new_path
         self._update_action_rail()
         if self._highlighted_path:
             self._update_inspector(self._highlighted_path)
