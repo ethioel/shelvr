@@ -802,6 +802,7 @@ class ShelvrApp(App[None]):
                 yield Rule()
                 yield Label("⚡ Quick Actions", classes="rail-title")
                 yield Vertical(id="action-rail")
+                yield Static("Ready", id="status-text")
                 yield ProgressBar(total=100, id="progress")
 
         yield Footer()
@@ -853,9 +854,7 @@ class ShelvrApp(App[None]):
             if self._highlighted_path in self._anomaly_paths:
                 rail.mount(Button("🛡️ Quarantine", id="act-quarantine", variant="warning"))
         else:
-            rail.mount(Button("🔄 Scan", id="act-scan", variant="primary"))
-            rail.mount(Button("🧠 ML Scan", id="act-ml-scan"))
-            rail.mount(Button("🧹 Cleanup", id="act-cleanup"))
+            rail.mount(Static("Select a file for quick actions.", classes="rail-card-desc"))
 
     def _update_suggestion_cards(self) -> None:
         cards = self.query_one("#suggestions-list", Vertical)
@@ -1379,12 +1378,7 @@ class ShelvrApp(App[None]):
         elif btn_id == "cmd-btn":
             self.action_command_palette()
 
-        elif btn_id == "act-scan":
-            self.run_scan(use_ml=False)
-        elif btn_id == "act-ml-scan":
-            self.run_scan(use_ml=True)
-        elif btn_id == "act-cleanup":
-            self.action_dryrun()
+
         elif btn_id == "act-delete" and self._highlighted_path:
             self.marked_for_deletion.append(self._highlighted_path)
             self._populate_table()
