@@ -875,7 +875,7 @@ class ShelvrApp(App[None]):
                 "Review and quarantine suspicious files.",
                 "suggest-anomalies"
             ))
-        uncertain = [f for f in self.scan_result.files if getattr(f, "ml_confidence", 1.0) < 0.5]
+        uncertain = [f for f in self.scan_result.files if self._confidence_map.get(f.path, 1.0) < 0.5]
         if uncertain:
             suggestions.append((
                 f"❓ {len(uncertain)} uncertain predictions",
@@ -911,9 +911,9 @@ class ShelvrApp(App[None]):
             return
 
         files = self.scan_result.files
-        total_size = sum(f.size for f in files)
+        total_size = sum(f.size_bytes for f in files)
         anomalies = len(self._anomaly_paths)
-        avg_conf = sum(getattr(f, "ml_confidence", 1.0) for f in files) / max(len(files), 1)
+        avg_conf = sum(self._confidence_map.get(f.path, 1.0) for f in files) / max(len(files), 1)
 
         lines = [
             f"[b]Files:[/b] {len(files)}",
@@ -1004,7 +1004,7 @@ class ShelvrApp(App[None]):
 
     def _load_table(self) -> None:
         table = self.query_one("#file-table", DataTable)
-        table.add_columns("Name", "Size", "Category", "Conf", "Clean", "Score")
+        table.add_columns("Name", "Size", "Category", "Modified")
         table.cursor_type = "row"
 
     def _populate_table(self) -> None:
@@ -1018,21 +1018,15 @@ class ShelvrApp(App[None]):
         if self.show_only_anomalies:
             files = [f for f in files if f.path in self._anomaly_paths]
         elif self.show_only_uncertain:
-            files = [f for f in files if getattr(f, "ml_confidence", 1.0) < 0.5]
+            files = [f for f in files if self._confidence_map.get(f.path, 1.0) < 0.5]
 
         for f in files:
-            conf = getattr(f, "ml_confidence", 1.0)
-            conf_bar = "█" * int(conf * 10) + "░" * (10 - int(conf * 10))
-            clean_score = int(self._cleanup_scores.get(f.path, 0))
-            clean_bar = "█" * (clean_score // 10) + "░" * (10 - clean_score // 10)
-
+            mod_str = f.modified.strftime("%Y-%m-%d %H:%M") if isinstance(f.modified, datetime) else str(f.modified)
             table.add_row(
                 truncate_name(f.name, 30),
-                format_size(f.size),
+                f.size_human,
                 f.category,
-                f"{conf_bar} {int(conf * 100)}%",
-                f"{clean_bar} {clean_score}",
-                f"{getattr(f, 'score', 0):.1f}",
+                mod_str,
                 key=f.path,
             )
 
@@ -1046,13 +1040,14 @@ class ShelvrApp(App[None]):
             return
 
         overview = self.query_one("#inspector-overview", Static)
+        conf = self._confidence_map.get(file_path, 1.0)
         lines = [
             f"[b]Name:[/b] {file_info.name}",
             f"[b]Path:[/b] {file_info.path}",
-            f"[b]Size:[/b] {format_size(file_info.size)}",
+            f"[b]Size:[/b] {file_info.size_human}",
             f"[b]Category:[/b] {file_info.category}",
             f"[b]Modified:[/b] {file_info.modified}",
-            f"[b]Confidence:[/b] {getattr(file_info, 'ml_confidence', 1.0):.2%}",
+            f"[b]Confidence:[/b] {conf:.2%}",
         ]
         if file_info.path in self._anomaly_paths:
             lines.append("\n[bold #f38ba8]⚠️ Anomalous[/bold #f38ba8]")
@@ -1072,7 +1067,7 @@ class ShelvrApp(App[None]):
 
         ml_widget = self.query_one("#inspector-ml", Static)
         ml_lines = [
-            f"[b]ML Confidence:[/b] {getattr(file_info, 'ml_confidence', 1.0):.2%}",
+            f"[b]ML Confidence:[/b] {self._confidence_map.get(file_path, 1.0):.2%}",
             f"[b]Cleanup Score:[/b] {self._cleanup_scores.get(file_path, 0):.1f}",
         ]
         if file_path in self._cluster_map:
@@ -1116,9 +1111,8 @@ class ShelvrApp(App[None]):
 
         def do_scan() -> ScanResult:
             return self.scanner.scan(
-                self.config.target_path,
+                use_ml=use_ml,
                 recursive=self.recursive_scan,
-                ignore_patterns=self.settings.ignore_patterns,
             )
 
         self.run_worker(do_scan, thread=True, group="scan", exclusive=True)
@@ -1150,31 +1144,42 @@ class ShelvrApp(App[None]):
         if not result.files:
             return
 
-        self._file_features = {f.path: _extract_path_features(f.path) for f in result.files}
+        # Filter ignored files
+        files = [f for f in result.files if not self.settings.is_ignored(f.path)]
+        result.files = files
+        result.total_files = len(files)
+        result.total_size_bytes = sum(f.size_bytes for f in files)
+        result.total_size_mb = round(result.total_size_bytes / (1024 * 1024), 2)
 
-        if len(result.files) > 5:
+        if not files:
+            return
+
+        self._file_features = {f.path: _extract_path_features(f.path) for f in files}
+        self._confidence_map = {f.path: 1.0 for f in files}  # default until ML provides real values
+
+        if len(files) > 5:
             features = list(self._file_features.values())
-            centroid = [sum(f[i] for f in features) / len(features) for i in range(len(features[0]))]
-            for f in result.files:
+            centroid = [sum(feat[i] for feat in features) / len(features) for i in range(len(features[0]))]
+            for f in files:
                 dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(self._file_features[f.path], centroid)))
                 if dist > 1.5:
                     self._anomaly_paths.add(f.path)
 
-        for f in result.files:
+        for f in files:
             score = 0.0
             if f.category in {"temp", "cache", "log"}:
                 score += 40
-            if f.size < 1024:
+            if f.size_bytes < 1024:
                 score += 20
             age_days = (datetime.now() - f.modified).days if isinstance(f.modified, datetime) else 0
             if age_days > 365:
                 score += 30
             self._cleanup_scores[f.path] = min(score, 100)
 
-        cats = Counter(f.category for f in result.files)
+        cats = Counter(f.category for f in files)
         self._cluster_map = {}
         cid_map = {cat: i for i, cat in enumerate(cats.keys())}
-        for f in result.files:
+        for f in files:
             self._cluster_map[f.path] = cid_map.get(f.category, 0)
 
         last_hist = self.history.get_last_histogram()
@@ -1182,7 +1187,7 @@ class ShelvrApp(App[None]):
             self._drift_delta = self._compute_js_divergence(cats, last_hist)
 
         current_hist = dict(cats)
-        self.history.add("scan", [f.path for f in result.files], metadata={"cluster_histogram": current_hist})
+        self.history.add("scan", [f.path for f in files], metadata={"cluster_histogram": current_hist})
 
     # ───────────────────────────────────────────────
     # Actions
