@@ -739,36 +739,36 @@ class ShelvrApp(App[None]):
         self._drift_delta: float | None = None
         self._cluster_histogram: dict[str, int] = {}
 
-    def compose(self) -> ComposeResult:
+       def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
-        yield Horizontal(
-            Button("🔄 Scan", variant="primary", id="scan-btn"),
-            Button("🧠 ML Scan", id="ml-btn", classes="ml-btn"),
-            Button("🔧 Tools", id="tools-btn"),
-            Button("⚙️ Settings", id="settings-btn"),
-            Button("📜 History", id="history-btn"),
-            Button("📁 Browse", id="browse-btn"),
-            Button("🔀 Clusters", id="cluster-toggle-btn"),
-            Button("⌘ Cmd", id="cmd-btn"),
-            id="toolbar",
-        )
-        yield Horizontal(
-            Vertical(
-                Label("📂 Files"),
-                Input(placeholder="Filter files...", id="filter-input"),
-                Horizontal(
-                    Label("🔍 Deep Scan"),
-                    Switch(value=False, id="recursive-switch"),
-                    id="recursive-row",
-                ),
-                DataTable(id="file-table"),
-                id="file-pane",
-            ),
-            Vertical(
-                Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label"),
-                Horizontal(id="path-breadcrumbs"),
-                Static("", id="profile-badge"),
-                # ---- FIX 1: Correct TabbedContent usage ----
+        
+        # Toolbar
+        with Horizontal(id="toolbar"):
+            yield Button("🔄 Scan", variant="primary", id="scan-btn")
+            yield Button("🧠 ML Scan", id="ml-btn", classes="ml-btn")
+            yield Button("🔧 Tools", id="tools-btn")
+            yield Button("⚙️ Settings", id="settings-btn")
+            yield Button("📜 History", id="history-btn")
+            yield Button("📁 Browse", id="browse-btn")
+            yield Button("🔀 Clusters", id="cluster-toggle-btn")
+            yield Button("⌘ Cmd", id="cmd-btn")
+            
+        # Main Bento Grid Layout
+        with Horizontal(id="bento-grid"):
+            # Left Pane: File Table
+            with Vertical(id="file-pane"):
+                yield Label("📂 Files")
+                yield Input(placeholder="Filter files...", id="filter-input")
+                with Horizontal(id="recursive-row"):
+                    yield Label("🔍 Deep Scan")
+                    yield Switch(value=False, id="recursive-switch")
+                yield DataTable(id="file-table")
+                
+            # Center Pane: Inspector
+            with Vertical(id="inspector-pane"):
+                yield Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label")
+                yield Horizontal(id="path-breadcrumbs")
+                yield Static("", id="profile-badge")
                 with TabbedContent(id="inspector-tabs"):
                     with TabPane("📋 Overview"):
                         yield Static("Select a file to inspect.", id="inspector-overview")
@@ -776,23 +776,19 @@ class ShelvrApp(App[None]):
                         yield Static("", id="inspector-preview")
                     with TabPane("🧠 ML Intelligence"):
                         yield Static("", id="inspector-ml")
-                # --------------------------------------------
-                id="inspector-pane",
-            ),
-            Vertical(
-                Label("📊 Dashboard", classes="rail-title"),
-                Static("", id="stats-content"),
-                Rule(),
-                Label("💡 Smart Suggestions", classes="rail-title"),
-                Vertical(id="suggestions-list"),
-                Rule(),
-                Label("⚡ Quick Actions", classes="rail-title"),
-                Vertical(id="action-rail"),
-                ProgressBar(total=100, id="progress"),
-                id="context-rail",
-            ),
-            id="bento-grid",
-        )
+                        
+            # Right Pane: Context Rail
+            with Vertical(id="context-rail"):
+                yield Label("📊 Dashboard", classes="rail-title")
+                yield Static("", id="stats-content")
+                yield Rule()
+                yield Label("💡 Smart Suggestions", classes="rail-title")
+                yield Vertical(id="suggestions-list")
+                yield Rule()
+                yield Label("⚡ Quick Actions", classes="rail-title")
+                yield Vertical(id="action-rail")
+                yield ProgressBar(total=100, id="progress")
+                
         yield Footer()
 
     def on_mount(self) -> None:
