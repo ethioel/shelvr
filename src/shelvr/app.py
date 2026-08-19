@@ -733,7 +733,7 @@ class ShelvrApp(App[None]):
         data_dir = self.config.models_dir.parent
         self.history = HistoryManager(data_dir / "history.json")
         self.settings = AppSettings(data_dir / "settings.json")
-        self.scanner: FileScanner | None = None
+        self.scanner: FileScanner = FileScanner(self.config.target_path, self.logger)
         self.ml_engine: MLEngine | None = None
 
         self._current_filter: str = ""
@@ -1037,11 +1037,12 @@ class ShelvrApp(App[None]):
             )
 
     def _update_inspector(self, file_path: str) -> None:
-        if not self.scan_result:
+        if not self.scan_result or not file_path:
             return
 
         file_info = next((f for f in self.scan_result.files if f.path == file_path), None)
         if not file_info:
+            self.query_one("#inspector-overview", Static).update(f"[i]File not found in scan: {file_path}[/i]")
             return
 
         overview = self.query_one("#inspector-overview", Static)
@@ -1114,9 +1115,8 @@ class ShelvrApp(App[None]):
         self.query_one("#progress", ProgressBar).update(progress=0)
 
         def do_scan() -> ScanResult:
-            scanner = FileScanner()
-            return scanner.scan(
-                self.config.target_path,
+            return self.scanner.scan(
+                path=self.config.target_path,
                 recursive=self.recursive_scan,
                 ignore_patterns=self.settings.ignore_patterns,
             )
@@ -1128,6 +1128,10 @@ class ShelvrApp(App[None]):
             return
         if event.worker.state == WorkerState.SUCCESS:
             result = event.worker.result
+            if result is None:
+                self.query_one("#status-text", Static).update("❌ Scan returned no data")
+                self.notify("Scan returned no data.", severity="error")
+                return
             self.scan_result = result
             self._post_scan_analysis(result)
             self._populate_table()
@@ -1139,7 +1143,8 @@ class ShelvrApp(App[None]):
             self.query_one("#progress", ProgressBar).update(progress=100)
         elif event.worker.state == WorkerState.ERROR:
             self.query_one("#status-text", Static).update("❌ Scan failed")
-            self.notify("Scan failed. Check path permissions.", severity="error")
+            error_msg = str(event.worker.error) if event.worker.error else "Unknown error"
+            self.notify(f"Scan failed: {error_msg}", severity="error")
 
     def _post_scan_analysis(self, result: ScanResult) -> None:
         if not result.files:
@@ -1288,6 +1293,7 @@ class ShelvrApp(App[None]):
     def _on_browse_select(self, new_path: Path) -> None:
         if new_path != self.config.target_path:
             object.__setattr__(self.config, "target_path", new_path)
+            self.scanner = FileScanner(self.config.target_path, self.logger)
             self._update_breadcrumbs()
             self.notify(f"Target: {new_path.name}", title="Folder Changed")
             self.run_scan(use_ml=False)
@@ -1344,7 +1350,9 @@ class ShelvrApp(App[None]):
     # ───────────────────────────────────────────────
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        self._highlighted_path = event.row_key.value if event.row_key else None
+        if event.row_key is None:
+            return
+        self._highlighted_path = str(event.row_key.value) if event.row_key.value else None
         self._update_action_rail()
         if self._highlighted_path:
             self._update_inspector(self._highlighted_path)
