@@ -38,6 +38,7 @@ from textual.widgets import (
     TabbedContent,
     TabPane,
     TextArea,
+    Widget,
 )
 from textual.worker import Worker, WorkerState, get_current_worker
 
