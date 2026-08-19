@@ -581,7 +581,7 @@ class ShelvrApp(App[None]):
     #toolbar {
         height: auto; padding: 0 1; background: #181825; border-bottom: solid #313244;
     }
-    #toolbar Button { width: auto; min-width: 12; margin: 0 1 0 0; height: 3; }
+    #toolbar Button { width: auto; min-width: 12; margin: 0 1 0 0; height: 3; color: #1e1e2e; content-align: center middle; }
 
     /* ── Bento Grid ── */
     #bento-grid { height: 1fr; }
@@ -676,14 +676,22 @@ class ShelvrApp(App[None]):
     .bar-fill { background: #89b4fa; }
     .bar-bg { background: #313244; }
 
-    #action-rail { margin-top: 1; }
-    #action-rail Button { width: 100%; margin-bottom: 1; height: 2; }
+    #action-rail { height: auto; margin-top: 1; }
+    #action-rail Button {
+        width: 100%;
+        margin-bottom: 1;
+        height: 3;
+        color: #1e1e2e;
+        content-align: center middle;
+        text-style: bold;
+    }
 
     #progress { margin-top: 1; display: none; }
     #progress.visible { display: block; }
 
-    Button { background: #89b4fa; color: #1e1e2e; }
+    Button { background: #89b4fa; color: #1e1e2e; content-align: center middle; }
     Button:hover { background: #74c7ec; }
+    Button:focus { background: #74c7ec; }
     .danger { background: #f38ba8; } .danger:hover { background: #eba0ac; }
     .ml-btn { background: #cba6f7; color: #1e1e2e; } .ml-btn:hover { background: #b4befe; }
     .success { background: #a6e3a1; color: #1e1e2e; }
