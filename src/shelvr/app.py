@@ -498,7 +498,7 @@ class SettingsScreen(ModalScreen[None]):
             yield Input(value=str(self._settings.archive_days), id="archive-days")
             yield Label("🛡️ Quarantine Path:")
             yield Input(value=self._settings.quarantine_path, id="quarantine-path")
-            yield Label('🏷️ Cluster Labels (JSON: {"cat:cid": "label"}):'))
+            yield Label('🏷️ Cluster Labels (JSON: {"cat:cid": "label"}):')
             yield TextArea(json.dumps(self._settings.cluster_labels, indent=2), id="cluster-labels-text")
             with Grid(id="settings-btn-row"):
                 yield Button("❌ Cancel", variant="primary", id="settings-cancel")
