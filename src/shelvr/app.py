@@ -22,6 +22,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Container, Grid, Horizontal, Vertical
 from textual.reactive import reactive
 from textual.screen import ModalScreen
+from textual.widget import Widget
 from textual.widgets import (
     Button,
     Collapsible,
@@ -38,7 +39,6 @@ from textual.widgets import (
     TabbedContent,
     TabPane,
     TextArea,
-    Widget,
 )
 from textual.worker import Worker, WorkerState, get_current_worker
 
