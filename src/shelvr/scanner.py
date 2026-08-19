@@ -45,6 +45,7 @@ class ScanResult:
     total_size_bytes: int = 0
     total_size_mb: float = 0.0
     errors: list[str] = field(default_factory=list)
+    truncated: bool = False  # PRO FIX: flag if we hit the max_files limit
 
     def to_dataframe(self):
         """Convert to pandas DataFrame for export."""
@@ -72,182 +73,59 @@ class ScanResult:
 # ────────────────────────────────
 
 _EXTENSION_MAP: dict[str, str] = {
-    # Images
-    ".jpg": "image",
-    ".jpeg": "image",
-    ".png": "image",
-    ".gif": "image",
-    ".bmp": "image",
-    ".svg": "image",
-    ".webp": "image",
-    ".ico": "image",
-    ".tiff": "image",
-    ".tif": "image",
-    ".heic": "image",
-    ".raw": "image",
-    # Documents
-    ".pdf": "document",
-    ".doc": "document",
-    ".docx": "document",
-    ".odt": "document",
-    ".rtf": "document",
-    ".tex": "document",
-    ".txt": "document",
-    ".md": "document",
-    ".epub": "document",
-    ".mobi": "document",
-    # Spreadsheets
-    ".xls": "spreadsheet",
-    ".xlsx": "spreadsheet",
-    ".csv": "spreadsheet",
-    ".tsv": "spreadsheet",
-    ".ods": "spreadsheet",
-    # Presentations
-    ".ppt": "presentation",
-    ".pptx": "presentation",
-    ".odp": "presentation",
-    ".key": "presentation",
-    # Videos
-    ".mp4": "video",
-    ".avi": "video",
-    ".mkv": "video",
-    ".mov": "video",
-    ".wmv": "video",
-    ".flv": "video",
-    ".webm": "video",
-    ".m4v": "video",
-    ".mpeg": "video",
-    ".mpg": "video",
-    # Audio
-    ".mp3": "audio",
-    ".wav": "audio",
-    ".flac": "audio",
-    ".aac": "audio",
-    ".ogg": "audio",
-    ".wma": "audio",
-    ".m4a": "audio",
-    ".opus": "audio",
-    # Archives
-    ".zip": "archive",
-    ".rar": "archive",
-    ".7z": "archive",
-    ".tar": "archive",
-    ".gz": "archive",
-    ".bz2": "archive",
-    ".xz": "archive",
-    ".tgz": "archive",
-    ".iso": "archive",
-    # Code
-    ".py": "code",
-    ".js": "code",
-    ".ts": "code",
-    ".jsx": "code",
-    ".tsx": "code",
-    ".html": "code",
-    ".htm": "code",
-    ".css": "code",
-    ".scss": "code",
-    ".sass": "code",
-    ".less": "code",
-    ".java": "code",
-    ".c": "code",
-    ".cpp": "code",
-    ".h": "code",
-    ".hpp": "code",
-    ".cs": "code",
-    ".go": "code",
-    ".rs": "code",
-    ".swift": "code",
-    ".kt": "code",
-    ".php": "code",
-    ".rb": "code",
-    ".sh": "code",
-    ".bash": "code",
-    ".zsh": "code",
-    ".ps1": "code",
-    ".sql": "code",
-    ".json": "code",
-    ".xml": "code",
-    ".yaml": "code",
-    ".yml": "code",
-    ".toml": "code",
-    ".ini": "code",
-    ".cfg": "code",
-    ".conf": "code",
-    ".dockerfile": "code",
-    ".makefile": "code",
-    # Executables
-    ".exe": "executable",
-    ".msi": "executable",
-    ".dmg": "executable",
-    ".pkg": "executable",
-    ".deb": "executable",
-    ".rpm": "executable",
-    ".appimage": "executable",
-    ".bat": "executable",
-    ".cmd": "executable",
-    ".bin": "executable",
-    # Fonts
-    ".ttf": "font",
-    ".otf": "font",
-    ".woff": "font",
-    ".woff2": "font",
-    ".eot": "font",
-    # 3D / Design
-    ".obj": "3d",
-    ".fbx": "3d",
-    ".stl": "3d",
-    ".blend": "3d",
-    ".dae": "3d",
-    ".3ds": "3d",
-    ".psd": "design",
-    ".ai": "design",
-    ".sketch": "design",
-    ".fig": "design",
-    ".xd": "design",
-    # Database
-    ".db": "database",
-    ".sqlite": "database",
-    ".sqlite3": "database",
-    ".mdb": "database",
-    ".accdb": "database",
+    ".jpg": "image", ".jpeg": "image", ".png": "image", ".gif": "image",
+    ".bmp": "image", ".svg": "image", ".webp": "image", ".ico": "image",
+    ".tiff": "image", ".tif": "image", ".heic": "image", ".raw": "image",
+    ".pdf": "document", ".doc": "document", ".docx": "document", ".odt": "document",
+    ".rtf": "document", ".tex": "document", ".txt": "document", ".md": "document",
+    ".epub": "document", ".mobi": "document",
+    ".xls": "spreadsheet", ".xlsx": "spreadsheet", ".csv": "spreadsheet",
+    ".tsv": "spreadsheet", ".ods": "spreadsheet",
+    ".ppt": "presentation", ".pptx": "presentation", ".odp": "presentation", ".key": "presentation",
+    ".mp4": "video", ".avi": "video", ".mkv": "video", ".mov": "video",
+    ".wmv": "video", ".flv": "video", ".webm": "video", ".m4v": "video",
+    ".mpeg": "video", ".mpg": "video",
+    ".mp3": "audio", ".wav": "audio", ".flac": "audio", ".aac": "audio",
+    ".ogg": "audio", ".wma": "audio", ".m4a": "audio", ".opus": "audio",
+    ".zip": "archive", ".rar": "archive", ".7z": "archive", ".tar": "archive",
+    ".gz": "archive", ".bz2": "archive", ".xz": "archive", ".tgz": "archive", ".iso": "archive",
+    ".py": "code", ".js": "code", ".ts": "code", ".jsx": "code", ".tsx": "code",
+    ".html": "code", ".htm": "code", ".css": "code", ".scss": "code", ".sass": "code",
+    ".less": "code", ".java": "code", ".c": "code", ".cpp": "code", ".h": "code",
+    ".hpp": "code", ".cs": "code", ".go": "code", ".rs": "code", ".swift": "code",
+    ".kt": "code", ".php": "code", ".rb": "code", ".sh": "code", ".bash": "code",
+    ".zsh": "code", ".ps1": "code", ".sql": "code", ".json": "code", ".xml": "code",
+    ".yaml": "code", ".yml": "code", ".toml": "code", ".ini": "code", ".cfg": "code",
+    ".conf": "code", ".dockerfile": "code", ".makefile": "code",
+    ".exe": "executable", ".msi": "executable", ".dmg": "executable",
+    ".pkg": "executable", ".deb": "executable", ".rpm": "executable",
+    ".appimage": "executable", ".bat": "executable", ".cmd": "executable", ".bin": "executable",
+    ".ttf": "font", ".otf": "font", ".woff": "font", ".woff2": "font", ".eot": "font",
+    ".obj": "3d", ".fbx": "3d", ".stl": "3d", ".blend": "3d", ".dae": "3d", ".3ds": "3d",
+    ".psd": "design", ".ai": "design", ".sketch": "design", ".fig": "design", ".xd": "design",
+    ".db": "database", ".sqlite": "database", ".sqlite3": "database", ".mdb": "database", ".accdb": "database",
 }
 
 
 def _guess_category(path: Path, ml_engine: MLEngine | None = None) -> str:
     """Categorize a file by extension, MIME type, or ML model."""
     ext = path.suffix.lower()
-
-    # 1. Extension map (fastest)
     if ext in _EXTENSION_MAP:
         return _EXTENSION_MAP[ext]
 
-    # 2. MIME type fallback
     mime, _ = mimetypes.guess_type(str(path))
     if mime:
-        if mime.startswith("image/"):
-            return "image"
-        if mime.startswith("video/"):
-            return "video"
-        if mime.startswith("audio/"):
-            return "audio"
-        if mime.startswith("text/"):
-            return "document"
-        if mime == "application/pdf":
-            return "document"
-        if mime in (
-            "application/zip",
-            "application/x-rar-compressed",
-            "application/x-7z-compressed",
-            "application/gzip",
-            "application/x-tar",
-        ):
-            return "archive"
+        if mime.startswith("image/"): return "image"
+        if mime.startswith("video/"): return "video"
+        if mime.startswith("audio/"): return "audio"
+        if mime.startswith("text/"): return "document"
+        if mime == "application/pdf": return "document"
+        if mime in ("application/zip", "application/x-rar-compressed",
+                      "application/x-7z-compressed", "application/gzip",
+                      "application/x-tar"): return "archive"
 
-    # 3. ML model (if available and no extension match)
     if ml_engine is not None and getattr(ml_engine, "is_available", False):
         try:
-            # Try common method names for category prediction
             predict_fn = getattr(ml_engine, "predict_category", None) or getattr(ml_engine, "predict", None)
             if predict_fn:
                 ml_cat = predict_fn(str(path))
@@ -260,7 +138,6 @@ def _guess_category(path: Path, ml_engine: MLEngine | None = None) -> str:
 
 
 def _format_size(size_bytes: int) -> str:
-    """Human-readable file size."""
     if size_bytes == 0:
         return "0 B"
     size = float(size_bytes)
@@ -295,6 +172,7 @@ class FileScanner:
         use_ml: bool = False,
         progress_callback: Callable[[float], None] | None = None,
         recursive: bool = False,
+        max_files: int = 5000,  # PRO FIX: hard cap to prevent UI freeze
     ) -> ScanResult:
         """Scan the target directory.
 
@@ -302,19 +180,36 @@ class FileScanner:
             use_ml: Whether to use the ML engine for categorization.
             progress_callback: Called with 0.0–100.0 during scanning.
             recursive: If True, scan subdirectories recursively.
+            max_files: Maximum files to collect before truncating.
 
         Returns:
-            ScanResult containing all discovered files.
+            ScanResult containing discovered files (capped at max_files).
         """
         result = ScanResult()
         ml_engine = self.ml_engine if use_ml else None
+        file_paths: list[Path] = []
 
-        # Gather file paths
+        # PRO FIX: Use os.scandir() instead of pathlib.rglob() — 3-5x faster,
+        # and we can bail early when we hit max_files instead of building
+        # a massive list first.
         try:
             if recursive:
-                file_paths = [f for f in self.target_path.rglob("*") if f.is_file()]
+                for root, _dirs, files in os.walk(str(self.target_path)):
+                    for name in files:
+                        file_paths.append(Path(root) / name)
+                        if len(file_paths) >= max_files:
+                            result.truncated = True
+                            break
+                    if len(file_paths) >= max_files:
+                        break
             else:
-                file_paths = [f for f in self.target_path.iterdir() if f.is_file()]
+                with os.scandir(self.target_path) as it:
+                    for entry in it:
+                        if entry.is_file(follow_symlinks=False):
+                            file_paths.append(Path(entry.path))
+                            if len(file_paths) >= max_files:
+                                result.truncated = True
+                                break
         except PermissionError as exc:
             raise PermissionError(f"Cannot read directory: {self.target_path}") from exc
         except OSError as exc:
@@ -330,11 +225,8 @@ class FileScanner:
                 size_bytes = stat.st_size
                 modified = datetime.fromtimestamp(stat.st_mtime)
                 ext = path.suffix.lower()
-
-                # Categorize
                 category = _guess_category(path, ml_engine=ml_engine)
 
-                # Optional hash
                 file_hash: str | None = None
                 if self.enable_hashing:
                     file_hash = self._compute_hash(path)
@@ -358,7 +250,6 @@ class FileScanner:
                 self.logger.warning(msg)
                 result.errors.append(msg)
 
-            # Progress
             if progress_callback and total > 0:
                 progress_callback((idx + 1) / total * 100)
 
@@ -371,7 +262,6 @@ class FileScanner:
         return result
 
     def _compute_hash(self, path: Path, max_bytes: int = 1024 * 1024) -> str | None:
-        """Compute MD5 hash of the first *max_bytes* of a file."""
         try:
             hasher = hashlib.md5()
             with open(path, "rb") as fh:
