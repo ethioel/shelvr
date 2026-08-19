@@ -618,8 +618,8 @@ class ShelvrApp(App[None]):
     }
     #brand-label { color: #f9e2af; text-style: bold; text-align: left; padding: 0 1; }
     #path-breadcrumbs { height: auto; margin-bottom: 1; }
-    #path-breadcrumbs Button { width: auto; min-width: 6; margin: 0; height: 1; background: transparent; color: #6c7086; border: none; }
-    #path-breadcrumbs Button:hover { color: #cdd6f4; }
+    #path-breadcrumbs Button { width: auto; min-width: 6; margin: 0; height: 3; background: transparent; color: #89b4fa; border: none; padding: 0 1; }
+    #path-breadcrumbs Button:hover { color: #cdd6f4; text-style: underline; }
     #profile-badge { color: #a6e3a1; text-style: bold; margin: 0 1 1 1; }
     #profile-badge.chaotic { color: #f38ba8; }
     #profile-badge.mixed { color: #f9e2af; }
@@ -661,7 +661,7 @@ class ShelvrApp(App[None]):
     #context-rail .rail-card-title { color: #f9e2af; text-style: bold; }
     #context-rail .rail-card-desc { color: #a6adc8; }
     #context-rail .rail-card-actions { height: auto; margin-top: 1; }
-    #context-rail .rail-card-actions Button { width: auto; min-width: 10; height: 2; margin: 0 1 0 0; }
+    #context-rail .rail-card-actions Button { width: auto; min-width: 10; height: 3; margin: 0 1 0 0; }
     /* Suggestion Cards */
     .suggestion-card {
     background: #1e1e2e; border: solid #313244; padding: 0 1; margin-bottom: 1;
@@ -669,7 +669,7 @@ class ShelvrApp(App[None]):
     .suggestion-card-title { color: #f9e2af; text-style: bold; }
     .suggestion-card-desc { color: #a6adc8; }
     .suggestion-card-actions { height: auto; margin-top: 1; margin-bottom: 1; }
-    .suggestion-card-actions Button { width: auto; min-width: 10; height: 2; margin: 0 1 0 0; }
+    .suggestion-card-actions Button { width: auto; min-width: 10; height: 3; margin: 0 1 0 0; }
     #stats-grid { grid-size: 3; grid-gutter: 1; margin-bottom: 1; }
     .stat-tile { background: #1e1e2e; border: solid #313244; padding: 0 1; height: auto; }
     .stat-tile-value { color: #cdd6f4; text-style: bold; text-align: center; }
@@ -677,7 +677,7 @@ class ShelvrApp(App[None]):
     .bar-fill { background: #89b4fa; }
     .bar-bg { background: #313244; }
     #action-rail { margin-top: 1; }
-    #action-rail Button { width: 100%; margin-bottom: 1; height: 2; }
+    #action-rail Button { width: 100%; margin-bottom: 1; height: 3; }
     #progress { margin-top: 1; display: none; }
     #progress.visible { display: block; }
     Button { background: #89b4fa; color: #1e1e2e; }
@@ -901,24 +901,31 @@ class ShelvrApp(App[None]):
                 self.run_scan(use_ml=False)
         self.push_screen(BrowseScreen(self.config.target_path), on_select)
 
-    # ---- FIX 2: Clear breadcrumbs before rebuilding ----
     def _update_breadcrumbs(self) -> None:
         container = self.query_one("#path-breadcrumbs", Horizontal)
-        container.remove_children()  # Prevent duplicate ID errors
+        # FIX: Safely remove children to clear ID registry and prevent DuplicateIds error
+        for child in list(container.children):
+            child.remove()
+            
         parts = list(self.config.target_path.parts)
         for i, part in enumerate(parts):
             path_so_far = Path(*parts[:i + 1])
             btn = Button(part, id=f"bc-{i}")
             btn.styles.width = "auto"
             btn.styles.min_width = 3
-            btn.styles.height = 1
+            btn.styles.height = 3
             btn.styles.background = "transparent"
-            btn.styles.color = "#6c7086"
+            btn.styles.color = "#89b4fa"
             btn.styles.border = "none"
+            btn.styles.padding = (0, 1)
             btn.styles.margin = (0, 0, 0, 0)
             container.mount(btn)
             if i < len(parts) - 1:
-                container.mount(Static(" / ", classes="breadcrumb-sep"))
+                sep = Static(" / ", classes="breadcrumb-sep")
+                sep.styles.color = "#6c7086"
+                sep.styles.margin = (0, 0, 0, 0)
+                sep.styles.height = 3
+                container.mount(sep)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         btn = event.button.id
@@ -980,7 +987,10 @@ class ShelvrApp(App[None]):
 
     def _update_action_rail(self) -> None:
         rail = self.query_one("#action-rail", Vertical)
-        rail.remove_children()
+        # FIX: Safely remove children
+        for child in list(rail.children):
+            child.remove()
+            
         has_sel = self._highlighted_path is not None
         if has_sel:
             rail.mount(Button("🚀 Open", id="rail-open", variant="primary"))
@@ -1462,7 +1472,10 @@ class ShelvrApp(App[None]):
 
     def update_suggestions(self) -> None:
         suggestions_list = self.query_one("#suggestions-list", Vertical)
-        suggestions_list.remove_children()
+        # FIX: Safely remove children
+        for child in list(suggestions_list.children):
+            child.remove()
+            
         if self.scan_result is None or not self.scan_result.files:
             suggestions_list.mount(Static("Run a scan to see smart suggestions."))
             return
