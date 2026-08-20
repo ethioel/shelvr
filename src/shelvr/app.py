@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import uuid
+import traceback
 from collections import Counter
 from datetime import datetime, timedelta
 from functools import partial
@@ -185,10 +186,10 @@ class AppSettings:
 class ConfirmDeleteScreen(ModalScreen[bool]):
     CSS = """
     ConfirmDeleteScreen { align: center middle; }
-    #dialog { grid-size: 2; grid-gutter: 1 2; grid-rows: 1fr 3; padding: 0 1; width: 60; height: 11;
-    border: thick $background 80%; background: $surface; }
-    #question { column-span: 2; height: 1fr; width: 1fr; content-align: center middle; }
-    #dialog Button { width: 100%; }
+    .modal-dialog { width: 60; height: 11; }
+    #question { height: 1fr; width: 1fr; content-align: center middle; margin-bottom: 1; }
+    #dialog-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; }
+    #dialog-btn-row Button { width: 100%; }
     """
     def __init__(self, count: int, total_size: float, safe_mode: bool) -> None:
         super().__init__()
@@ -196,19 +197,26 @@ class ConfirmDeleteScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         mode = "Recycle Bin" if self.safe_mode else "PERMANENTLY"
-        with Container(id="dialog"):
-            yield Static(f"Delete {self.count} files ({format_size(self.total_size)})?\nMode: {mode}", id="question")
-            yield Button("Cancel", variant="primary", id="cancel")
-            yield Button("Delete", variant="error", id="delete")
+        with Container(classes="modal-dialog"):
+            with Horizontal(classes="modal-header"):
+                yield Static("Confirm Delete", classes="modal-title")
+                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+            with Vertical(classes="modal-body"):
+                yield Static(f"Delete {self.count} files ({format_size(self.total_size)})?\nMode: {mode}", id="question")
+                with Grid(id="dialog-btn-row"):
+                    yield Button("Cancel", variant="primary", id="cancel")
+                    yield Button("Delete", variant="error", id="delete")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        self.dismiss(event.button.id == "delete")
+        if event.button.id == "modal-close-btn":
+            self.dismiss(False)
+        else:
+            self.dismiss(event.button.id == "delete")
 
 class BrowseScreen(ModalScreen[Path]):
     CSS = """
     BrowseScreen { align: center middle; }
-    #browser-dialog { width: 70; height: 35; border: thick $background 80%; background: $surface; padding: 1; }
-    #browser-title { text-align: center; text-style: bold; color: #cba6f7; margin-bottom: 1; }
+    .modal-dialog { width: 70; height: 35; }
     #current-path { color: #a6adc8; text-style: italic; text-align: center; margin-bottom: 1; }
     DirectoryTree { height: 1fr; background: #1e1e2e; border: solid #313244; margin-bottom: 1; }
     #browser-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; }
@@ -220,13 +228,16 @@ class BrowseScreen(ModalScreen[Path]):
         self._selected_path = self.start_path
 
     def compose(self) -> ComposeResult:
-        with Container(id="browser-dialog"):
-            yield Label("📂 Select Folder to Scan", id="browser-title")
-            yield Static(str(self.start_path), id="current-path")
-            yield DirectoryTree(self.start_path)
-            with Grid(id="browser-btn-row"):
-                yield Button("Cancel", variant="primary", id="browser-cancel")
-                yield Button("✅ Select Folder", variant="success", id="browser-select")
+        with Container(classes="modal-dialog"):
+            with Horizontal(classes="modal-header"):
+                yield Static("📂 Select Folder to Scan", classes="modal-title")
+                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+            with Vertical(classes="modal-body"):
+                yield Static(str(self.start_path), id="current-path")
+                yield DirectoryTree(self.start_path)
+                with Grid(id="browser-btn-row"):
+                    yield Button("Cancel", variant="primary", id="browser-cancel")
+                    yield Button("✅ Select Folder", variant="success", id="browser-select")
 
     def on_mount(self) -> None:
         self.query_one(DirectoryTree).focus()
@@ -236,15 +247,17 @@ class BrowseScreen(ModalScreen[Path]):
         self.query_one("#current-path", Static).update(str(event.path))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        self.dismiss(self._selected_path if event.button.id == "browser-select" else self.start_path)
+        if event.button.id == "modal-close-btn":
+            self.dismiss(self.start_path)
+        else:
+            self.dismiss(self._selected_path if event.button.id == "browser-select" else self.start_path)
 
 class DryRunScreen(ModalScreen[bool]):
     CSS = """
     DryRunScreen { align: center middle; }
-    #dry-dialog { width: 90; height: 40; border: thick $background 80%; background: $surface; padding: 1; }
-    #dry-title { text-align: center; text-style: bold; color: #cba6f7; margin-bottom: 1; }
-    #dry-list { height: 1fr; background: #1e1e2e; border: solid #313244; padding: 0 1; overflow-y: auto; }
-    #dry-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; margin-top: 1; }
+    .modal-dialog { width: 90; height: 40; }
+    #dry-list { height: 1fr; background: #1e1e2e; border: solid #313244; padding: 0 1; overflow-y: auto; margin-bottom: 1; }
+    #dry-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; }
     #dry-btn-row Button { width: 100%; }
     .dry-move { color: #89b4fa; } .dry-delete { color: #f38ba8; } .dry-archive { color: #f9e2af; }
     """
@@ -253,29 +266,34 @@ class DryRunScreen(ModalScreen[bool]):
         self.plans, self.title = plans, title
 
     def compose(self) -> ComposeResult:
-        with Container(id="dry-dialog"):
-            yield Label(self.title, id="dry-title")
-            lines = []
-            for p in self.plans[:100]:
-                src = Path(p["source"]).name
-                dest = Path(p.get("dest", "")).name
-                if p["action"] == "move": lines.append(f"[dry-move]📁 MOVE[/] {src} → {dest}")
-                elif p["action"] == "delete": lines.append(f"[dry-delete]🗑️ DELETE[/] {src}")
-                elif p["action"] == "archive": lines.append(f"[dry-archive]📦 ARCHIVE[/] {src} → {dest}")
-            if len(self.plans) > 100: lines.append(f"\n... and {len(self.plans) - 100} more")
-            yield Static("\n".join(lines) if lines else "No actions planned.", id="dry-list")
-            with Grid(id="dry-btn-row"):
-                yield Button("❌ Cancel", variant="primary", id="dry-cancel")
-                yield Button("✅ Execute", variant="success", id="dry-execute")
+        with Container(classes="modal-dialog"):
+            with Horizontal(classes="modal-header"):
+                yield Static(self.title, classes="modal-title")
+                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+            with Vertical(classes="modal-body"):
+                lines = []
+                for p in self.plans[:100]:
+                    src = Path(p["source"]).name
+                    dest = Path(p.get("dest", "")).name
+                    if p["action"] == "move": lines.append(f"[dry-move]📁 MOVE[/] {src} → {dest}")
+                    elif p["action"] == "delete": lines.append(f"[dry-delete]🗑️ DELETE[/] {src}")
+                    elif p["action"] == "archive": lines.append(f"[dry-archive]📦 ARCHIVE[/] {src} → {dest}")
+                if len(self.plans) > 100: lines.append(f"\n... and {len(self.plans) - 100} more")
+                yield Static("\n".join(lines) if lines else "No actions planned.", id="dry-list")
+                with Grid(id="dry-btn-row"):
+                    yield Button("❌ Cancel", variant="primary", id="dry-cancel")
+                    yield Button("✅ Execute", variant="success", id="dry-execute")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        self.dismiss(event.button.id == "dry-execute")
+        if event.button.id == "modal-close-btn":
+            self.dismiss(False)
+        else:
+            self.dismiss(event.button.id == "dry-execute")
 
 class RenameScreen(ModalScreen[str | None]):
     CSS = """
     RenameScreen { align: center middle; }
-    #ren-dialog { width: 60; height: 10; border: thick $background 80%; background: $surface; padding: 1; }
-    #ren-title { text-align: center; text-style: bold; color: #cba6f7; margin-bottom: 1; }
+    .modal-dialog { width: 60; height: 12; }
     #ren-input { margin-bottom: 1; }
     #ren-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; }
     #ren-btn-row Button { width: 100%; }
@@ -285,15 +303,20 @@ class RenameScreen(ModalScreen[str | None]):
         self.current_name = current_name
 
     def compose(self) -> ComposeResult:
-        with Container(id="ren-dialog"):
-            yield Label("✏️ Rename File", id="ren-title")
-            yield Input(value=self.current_name, id="ren-input")
-            with Grid(id="ren-btn-row"):
-                yield Button("Cancel", variant="primary", id="ren-cancel")
-                yield Button("Rename", variant="success", id="ren-confirm")
+        with Container(classes="modal-dialog"):
+            with Horizontal(classes="modal-header"):
+                yield Static("✏️ Rename File", classes="modal-title")
+                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+            with Vertical(classes="modal-body"):
+                yield Input(value=self.current_name, id="ren-input")
+                with Grid(id="ren-btn-row"):
+                    yield Button("Cancel", variant="primary", id="ren-cancel")
+                    yield Button("Rename", variant="success", id="ren-confirm")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "ren-confirm":
+        if event.button.id == "modal-close-btn":
+            self.dismiss(None)
+        elif event.button.id == "ren-confirm":
             self.dismiss(self.query_one("#ren-input", Input).value)
         else:
             self.dismiss(None)
@@ -301,13 +324,10 @@ class RenameScreen(ModalScreen[str | None]):
 class RelatedFilesScreen(ModalScreen[None]):
     CSS = """
     RelatedFilesScreen { align: center middle; }
-    #rel-dialog { width: 80; height: 40; border: thick $background 80%; background: $surface; padding: 1; }
-    #rel-title { text-align: center; text-style: bold; color: #cba6f7; margin-bottom: 1; }
-    #rel-list { height: 1fr; background: #1e1e2e; border: solid #313244; padding: 0 1; overflow-y: auto; }
-    #rel-close { width: 100%; margin-top: 1; }
-    .rel-high { color: #a6e3a1; }
-    .rel-mid { color: #f9e2af; }
-    .rel-low { color: #fab387; }
+    .modal-dialog { width: 80; height: 40; }
+    #rel-list { height: 1fr; background: #1e1e2e; border: solid #313244; padding: 0 1; overflow-y: auto; margin-bottom: 1; }
+    #rel-close { width: 100%; }
+    .rel-high { color: #a6e3a1; } .rel-mid { color: #f9e2af; } .rel-low { color: #fab387; }
     """
     def __init__(self, target_path: str, related: list[tuple[str, float]]) -> None:
         super().__init__()
@@ -315,16 +335,19 @@ class RelatedFilesScreen(ModalScreen[None]):
         self.related = related
 
     def compose(self) -> ComposeResult:
-        with Container(id="rel-dialog"):
-            yield Label(f"🔍 Related to: {Path(self.target_path).name}", id="rel-title")
-            lines = []
-            for path, sim in self.related[:20]:
-                pct = int(sim * 100)
-                cls = "rel-high" if pct >= 80 else "rel-mid" if pct >= 50 else "rel-low"
-                bar = "█" * (pct // 10) + "░" * (10 - pct // 10)
-                lines.append(f"[{cls}]{bar} {pct}%  {Path(path).name}[/]")
-            yield Static("\n".join(lines) if lines else "No related files found.", id="rel-list")
-            yield Button("Close", id="rel-close")
+        with Container(classes="modal-dialog"):
+            with Horizontal(classes="modal-header"):
+                yield Static(f"🔍 Related to: {Path(self.target_path).name}", classes="modal-title")
+                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+            with Vertical(classes="modal-body"):
+                lines = []
+                for path, sim in self.related[:20]:
+                    pct = int(sim * 100)
+                    cls = "rel-high" if pct >= 80 else "rel-mid" if pct >= 50 else "rel-low"
+                    bar = "█" * (pct // 10) + "░" * (10 - pct // 10)
+                    lines.append(f"[{cls}]{bar} {pct}%  {Path(path).name}[/]")
+                yield Static("\n".join(lines) if lines else "No related files found.", id="rel-list")
+                yield Button("Close", id="rel-close")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(None)
@@ -332,8 +355,7 @@ class RelatedFilesScreen(ModalScreen[None]):
 class CommandPaletteScreen(ModalScreen[str | None]):
     CSS = """
     CommandPaletteScreen { align: center middle; }
-    #cp-dialog { width: 70; height: 30; border: thick $background 80%; background: $surface; padding: 1; }
-    #cp-title { text-align: center; text-style: bold; color: #cba6f7; margin-bottom: 1; }
+    .modal-dialog { width: 70; height: 30; }
     #cp-input { margin-bottom: 1; }
     #cp-list { height: 1fr; background: #1e1e2e; border: solid #313244; padding: 0 1; overflow-y: auto; }
     """
@@ -354,10 +376,13 @@ class CommandPaletteScreen(ModalScreen[str | None]):
     ]
 
     def compose(self) -> ComposeResult:
-        with Container(id="cp-dialog"):
-            yield Label("⌘ Command Palette", id="cp-title")
-            yield Input(placeholder="Type a command...", id="cp-input")
-            yield Static("\n".join(f"  {icon}  {name}" for _, icon, name in self.COMMANDS), id="cp-list")
+        with Container(classes="modal-dialog"):
+            with Horizontal(classes="modal-header"):
+                yield Static("⌘ Command Palette", classes="modal-title")
+                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+            with Vertical(classes="modal-body"):
+                yield Input(placeholder="Type a command...", id="cp-input")
+                yield Static("\n".join(f"  {icon}  {name}" for _, icon, name in self.COMMANDS), id="cp-list")
 
     def on_mount(self) -> None:
         self.query_one("#cp-input", Input).focus()
@@ -375,6 +400,10 @@ class CommandPaletteScreen(ModalScreen[str | None]):
                 return
         self.dismiss(None)
 
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "modal-close-btn":
+            self.dismiss(None)
+
     def on_key(self, event) -> None:
         if event.key == "escape":
             self.dismiss(None)
@@ -382,8 +411,7 @@ class CommandPaletteScreen(ModalScreen[str | None]):
 class ToolsScreen(ModalScreen[list[dict]]):
     CSS = """
     ToolsScreen { align: center middle; }
-    #tools-dialog { width: 80; height: 45; border: thick $background 80%; background: $surface; padding: 1; overflow-y: auto; }
-    #tools-title { text-align: center; text-style: bold; color: #cba6f7; margin-bottom: 1; }
+    .modal-dialog { width: 80; height: 45; overflow-y: auto; }
     Collapsible { margin-bottom: 1; }
     Collapsible > .collapsible--content { background: #1e1e2e; padding: 1; }
     .tool-input { margin-bottom: 1; }
@@ -400,31 +428,37 @@ class ToolsScreen(ModalScreen[list[dict]]):
         self._file_features = file_features
 
     def compose(self) -> ComposeResult:
-        with Container(id="tools-dialog"):
-            yield Label("🔧 Advanced Tools", id="tools-title")
-            with Collapsible(title="📁 Smart Folder Mapping", collapsed=False):
-                yield Static("Move files into category subfolders.")
-                yield Input(value=str(self._target_path), id="smart-move-input", classes="tool-input")
-                yield Button("Preview Move Plan", id="preview-move-btn")
-            with Collapsible(title="🔄 Duplicate Sweeper (Hash)", collapsed=True):
-                yield Static("Find and remove exact duplicates (keeps newest).")
-                yield Button("Preview Duplicates", id="preview-dupes-btn")
-            with Collapsible(title="🔍 ML Similarity Sweeper", collapsed=True):
-                yield Static("Find similar files using ML feature vectors (catches renamed copies).")
-                yield Input(value="0.85", id="sim-threshold-input", classes="tool-input")
-                yield Button("Preview Similar Files", id="preview-sim-btn")
-            with Collapsible(title="📦 Smart Archiving", collapsed=True):
-                yield Static(f"Move files older than {self._settings.archive_days} days to archive.")
-                yield Input(value=self._settings.archive_path, id="archive-path-input", classes="tool-input")
-                yield Button("Preview Archive Plan", id="preview-archive-btn")
-            with Collapsible(title="🧹 Smart Cleanup", collapsed=True):
-                yield Static("Auto-mark safest files for cleanup based on ML score.")
-                yield Input(value="10", id="cleanup-count-input", classes="tool-input")
-                yield Button("Preview Cleanup Plan", id="preview-cleanup-btn")
-            yield Button("Close", id="tools-close")
+        with Container(classes="modal-dialog"):
+            with Horizontal(classes="modal-header"):
+                yield Static("🔧 Advanced Tools", classes="modal-title")
+                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+            with Vertical(classes="modal-body"):
+                with Collapsible(title="📁 Smart Folder Mapping", collapsed=False):
+                    yield Static("Move files into category subfolders.")
+                    yield Input(value=str(self._target_path), id="smart-move-input", classes="tool-input")
+                    yield Button("Preview Move Plan", id="preview-move-btn")
+                with Collapsible(title="🔄 Duplicate Sweeper (Hash)", collapsed=True):
+                    yield Static("Find and remove exact duplicates (keeps newest).")
+                    yield Button("Preview Duplicates", id="preview-dupes-btn")
+                with Collapsible(title="🔍 ML Similarity Sweeper", collapsed=True):
+                    yield Static("Find similar files using ML feature vectors (catches renamed copies).")
+                    yield Input(value="0.85", id="sim-threshold-input", classes="tool-input")
+                    yield Button("Preview Similar Files", id="preview-sim-btn")
+                with Collapsible(title="📦 Smart Archiving", collapsed=True):
+                    yield Static(f"Move files older than {self._settings.archive_days} days to archive.")
+                    yield Input(value=self._settings.archive_path, id="archive-path-input", classes="tool-input")
+                    yield Button("Preview Archive Plan", id="preview-archive-btn")
+                with Collapsible(title="🧹 Smart Cleanup", collapsed=True):
+                    yield Static("Auto-mark safest files for cleanup based on ML score.")
+                    yield Input(value="10", id="cleanup-count-input", classes="tool-input")
+                    yield Button("Preview Cleanup Plan", id="preview-cleanup-btn")
+                yield Button("Close", id="tools-close")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         btn = event.button.id
+        if btn == "modal-close-btn":
+            self.dismiss([])
+            return
         if btn == "tools-close":
             self.dismiss([])
             return
@@ -489,8 +523,7 @@ class ToolsScreen(ModalScreen[list[dict]]):
 class SettingsScreen(ModalScreen[None]):
     CSS = """
     SettingsScreen { align: center middle; }
-    #settings-dialog { width: 80; height: 45; border: thick $background 80%; background: $surface; padding: 1; overflow-y: auto; }
-    #settings-title { text-align: center; text-style: bold; color: #cba6f7; margin-bottom: 1; }
+    .modal-dialog { width: 80; height: 45; overflow-y: auto; }
     TextArea { height: 6; margin-bottom: 1; }
     #settings-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; margin-top: 1; }
     #settings-btn-row Button { width: 100%; }
@@ -500,25 +533,31 @@ class SettingsScreen(ModalScreen[None]):
         self._settings = settings
 
     def compose(self) -> ComposeResult:
-        with Container(id="settings-dialog"):
-            yield Label("⚙️ Settings", id="settings-title")
-            yield Label("🚫 Ignore Patterns (one per line):")
-            yield TextArea("\n".join(self._settings.ignore_patterns), id="ignore-text")
-            yield Label("🎯 Custom Rules (JSON):")
-            yield TextArea(json.dumps(self._settings.custom_rules, indent=2), id="rules-text")
-            yield Label("📦 Archive Path:")
-            yield Input(value=self._settings.archive_path, id="archive-path")
-            yield Label("📦 Archive After (days):")
-            yield Input(value=str(self._settings.archive_days), id="archive-days")
-            yield Label("🛡️ Quarantine Path:")
-            yield Input(value=self._settings.quarantine_path, id="quarantine-path")
-            yield Label("🏷️ Cluster Labels (JSON: {\"cat:cid\": \"label\"}):")
-            yield TextArea(json.dumps(self._settings.cluster_labels, indent=2), id="cluster-labels-text")
-            with Grid(id="settings-btn-row"):
-                yield Button("❌ Cancel", variant="primary", id="settings-cancel")
-                yield Button("💾 Save", variant="success", id="settings-save")
+        with Container(classes="modal-dialog"):
+            with Horizontal(classes="modal-header"):
+                yield Static("⚙️ Settings", classes="modal-title")
+                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+            with Vertical(classes="modal-body"):
+                yield Label("🚫 Ignore Patterns (one per line):")
+                yield TextArea("\n".join(self._settings.ignore_patterns), id="ignore-text")
+                yield Label("🎯 Custom Rules (JSON):")
+                yield TextArea(json.dumps(self._settings.custom_rules, indent=2), id="rules-text")
+                yield Label("📦 Archive Path:")
+                yield Input(value=self._settings.archive_path, id="archive-path")
+                yield Label("📦 Archive After (days):")
+                yield Input(value=str(self._settings.archive_days), id="archive-days")
+                yield Label("🛡️ Quarantine Path:")
+                yield Input(value=self._settings.quarantine_path, id="quarantine-path")
+                yield Label("🏷️ Cluster Labels (JSON: {\"cat:cid\": \"label\"}):")
+                yield TextArea(json.dumps(self._settings.cluster_labels, indent=2), id="cluster-labels-text")
+                with Grid(id="settings-btn-row"):
+                    yield Button("❌ Cancel", variant="primary", id="settings-cancel")
+                    yield Button("💾 Save", variant="success", id="settings-save")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "modal-close-btn":
+            self.dismiss(None)
+            return
         if event.button.id == "settings-save":
             self._settings.ignore_patterns = [l for l in self.query_one("#ignore-text", TextArea).text.splitlines() if l.strip()]
             try: self._settings.custom_rules = json.loads(self.query_one("#rules-text", TextArea).text)
@@ -538,10 +577,9 @@ class SettingsScreen(ModalScreen[None]):
 class HistoryScreen(ModalScreen[None]):
     CSS = """
     HistoryScreen { align: center middle; }
-    #history-dialog { width: 90; height: 45; border: thick $background 80%; background: $surface; padding: 1; }
-    #history-title { text-align: center; text-style: bold; color: #cba6f7; margin-bottom: 1; }
-    #history-table { height: 1fr; background: #1e1e2e; border: solid #313244; }
-    #history-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; margin-top: 1; }
+    .modal-dialog { width: 90; height: 45; }
+    #history-table { height: 1fr; background: #1e1e2e; border: solid #313244; margin-bottom: 1; }
+    #history-btn-row { grid-size: 3; grid-gutter: 0 1; height: auto; }
     #history-btn-row Button { width: 100%; }
     """
     def __init__(self, history: HistoryManager) -> None:
@@ -550,24 +588,30 @@ class HistoryScreen(ModalScreen[None]):
         self._row_keys: list[str] = []
 
     def compose(self) -> ComposeResult:
-        with Container(id="history-dialog"):
-            yield Label("📜 History & Undo", id="history-title")
-            table = DataTable(id="history-table")
-            table.add_columns("Time", "Action", "Files", "Status")
-            table.cursor_type = "row"
-            self._row_keys = []
-            for entry in self._history.get_undoable()[:50]:
-                t = entry["timestamp"][:16].replace("T", " ")
-                self._row_keys.append(entry["id"])
-                table.add_row(t, entry["action"], str(len(entry["sources"])), "✅ Done", key=entry["id"])
-            yield table
-            with Grid(id="history-btn-row"):
-                yield Button("↩️ Undo Selected", id="undo-btn")
-                yield Button("📤 Export Report", id="export-report-btn")
-                yield Button("Close", id="history-close")
+        with Container(classes="modal-dialog"):
+            with Horizontal(classes="modal-header"):
+                yield Static("📜 History & Undo", classes="modal-title")
+                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+            with Vertical(classes="modal-body"):
+                table = DataTable(id="history-table")
+                table.add_columns("Time", "Action", "Files", "Status")
+                table.cursor_type = "row"
+                self._row_keys = []
+                for entry in self._history.get_undoable()[:50]:
+                    t = entry["timestamp"][:16].replace("T", " ")
+                    self._row_keys.append(entry["id"])
+                    table.add_row(t, entry["action"], str(len(entry["sources"])), "✅ Done", key=entry["id"])
+                yield table
+                with Grid(id="history-btn-row"):
+                    yield Button("↩️ Undo Selected", id="undo-btn")
+                    yield Button("📤 Export Report", id="export-report-btn")
+                    yield Button("Close", id="history-close")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         btn = event.button.id
+        if btn == "modal-close-btn":
+            self.dismiss(None)
+            return
         if btn == "history-close":
             self.dismiss(None)
         elif btn == "undo-btn":
@@ -587,14 +631,51 @@ class HistoryScreen(ModalScreen[None]):
 class ShelvrApp(App[None]):
     CSS = """
     Screen { background: #11111b; }
-    /* ── Toolbar ── */
+    
+    /* Modal Windows Styling */
+    .modal-dialog {
+        border: thick $background 80%;
+        background: $surface;
+        padding: 0;
+        overflow-y: auto;
+    }
+    .modal-header {
+        height: 3;
+        background: #313244;
+        padding: 0 1;
+    }
+    .modal-title {
+        width: 1fr;
+        content-align: left middle;
+        color: #cdd6f4;
+        text-style: bold;
+    }
+    .modal-close-btn {
+        width: 3;
+        height: 3;
+        background: #f38ba8;
+        color: #1e1e2e;
+        text-style: bold;
+        border: none;
+        padding: 0;
+    }
+    .modal-close-btn:hover {
+        background: #eba0ac;
+    }
+    .modal-body {
+        padding: 1;
+    }
+
+    /* Toolbar */
     #toolbar {
     height: auto; padding: 0 1; background: #181825; border-bottom: solid #313244;
     }
     #toolbar Button { width: auto; min-width: 12; margin: 0 1 0 0; height: 3; }
-    /* ── Bento Grid ── */
+    
+    /* Bento Grid */
     #bento-grid { height: 1fr; }
-    /* ── Left: File Table (40%) ── */
+    
+    /* Left: File Table */
     #file-pane {
     width: 40%; min-width: 32; border-right: solid #313244;
     background: #181825; padding: 1;
@@ -609,59 +690,43 @@ class ShelvrApp(App[None]):
     }
     DataTable > .datatable--cursor { background: #45475a; text-style: bold; }
     DataTable > .datatable--hover { background: #313244; }
-    .anomaly-row { color: #f38ba8; }
-    .rare-row { color: #fab387; }
-    /* ── Center: Inspector (35%) ── */
+    
+    /* Center: Inspector */
     #inspector-pane {
     width: 35%; min-width: 30; border-right: solid #313244;
     background: #1e1e2e; padding: 1; overflow-y: auto;
     }
     #brand-label { color: #f9e2af; text-style: bold; text-align: left; padding: 0 1; }
     #path-breadcrumbs { height: auto; margin-bottom: 1; }
-    #path-breadcrumbs Button { width: auto; min-width: 6; margin: 0; height: 3; background: transparent; color: #89b4fa; border: none; padding: 0 1; }
-    #path-breadcrumbs Button:hover { color: #cdd6f4; text-style: underline; }
     #profile-badge { color: #a6e3a1; text-style: bold; margin: 0 1 1 1; }
     #profile-badge.chaotic { color: #f38ba8; }
     #profile-badge.mixed { color: #f9e2af; }
-    .inspector-section { margin-bottom: 1; }
-    .inspector-section-title { color: #cba6f7; text-style: bold; margin-bottom: 0; }
-    .inspector-content { color: #a6adc8; padding: 0 1; }
-    .preview-box { background: #181825; padding: 0 1; max-height: 10; overflow-y: auto; color: #a6adc8; border: solid #313244; }
-    .anomaly-badge { color: #f38ba8; text-style: bold; }
-    .confidence-high { color: #a6e3a1; }
-    .confidence-mid { color: #f9e2af; }
-    .confidence-low { color: #f38ba8; }
-    .cluster-tag { color: #cba6f7; }
-    .cleanup-score { color: #fab387; text-style: bold; }
-    .action-link { color: #89b4fa; }
-    .action-link:hover { color: #b4befe; text-style: underline; }
-    #anomaly-map { color: #6c7086; background: #181825; padding: 0 1; border: solid #313244; }
-    #anomaly-map .map-you { color: #f38ba8; text-style: bold; }
-    #anomaly-map .map-cluster { color: #89b4fa; }
+    
     /* TabbedContent */
     TabbedContent { height: 1fr; }
     TabbedContent > .tabbed-content { background: #1e1e2e; border: solid #313244; }
     TabPane { padding: 0; }
     TabPane > .tab-pane-content { padding: 0 1; }
     Tabs { background: #181825; }
-    Tabs:focus { background: #181825; }
-    Tabs > .tabs--tab-list { background: #181825; }
     Tabs > .tabs--tab { background: #313244; color: #6c7086; }
-    Tabs > .tabs--tab:hover { background: #45475a; color: #cdd6f4; }
     Tabs > .tabs--tab-active { background: #1e1e2e; color: #cba6f7; text-style: bold; }
-    Tabs > .tabs--underline { background: #cba6f7; }
-    /* ── Right: Context Rail (25%) ── */
+    
+    /* Right: Context Rail */
     #context-rail {
     width: 25%; min-width: 24; background: #181825; padding: 1; overflow-y: auto;
     }
     #context-rail .rail-title { color: #cba6f7; text-style: bold; margin-bottom: 1; }
-    #context-rail .rail-card {
-    background: #1e1e2e; border: solid #313244; padding: 0 1; margin-bottom: 1;
+    
+    /* Action Rail Buttons (Fixed Visibility) */
+    #action-rail { margin-top: 1; }
+    #action-rail Button { 
+        width: 100%; 
+        margin-bottom: 1; 
+        height: 3; 
+        color: #1e1e2e; 
+        text-style: bold; 
     }
-    #context-rail .rail-card-title { color: #f9e2af; text-style: bold; }
-    #context-rail .rail-card-desc { color: #a6adc8; }
-    #context-rail .rail-card-actions { height: auto; margin-top: 1; }
-    #context-rail .rail-card-actions Button { width: auto; min-width: 10; height: 3; margin: 0 1 0 0; }
+    
     /* Suggestion Cards */
     .suggestion-card {
     background: #1e1e2e; border: solid #313244; padding: 0 1; margin-bottom: 1;
@@ -670,21 +735,17 @@ class ShelvrApp(App[None]):
     .suggestion-card-desc { color: #a6adc8; }
     .suggestion-card-actions { height: auto; margin-top: 1; margin-bottom: 1; }
     .suggestion-card-actions Button { width: auto; min-width: 10; height: 3; margin: 0 1 0 0; }
-    #stats-grid { grid-size: 3; grid-gutter: 1; margin-bottom: 1; }
-    .stat-tile { background: #1e1e2e; border: solid #313244; padding: 0 1; height: auto; }
-    .stat-tile-value { color: #cdd6f4; text-style: bold; text-align: center; }
-    .stat-tile-label { color: #6c7086; text-align: center; }
-    .bar-fill { background: #89b4fa; }
-    .bar-bg { background: #313244; }
-    #action-rail { margin-top: 1; }
-    #action-rail Button { width: 100%; margin-bottom: 1; height: 3; }
+    
     #progress { margin-top: 1; display: none; }
     #progress.visible { display: block; }
-    Button { background: #89b4fa; color: #1e1e2e; }
+    
+    Button { background: #89b4fa; color: #1e1e2e; text-style: bold; }
     Button:hover { background: #74c7ec; }
-    .danger { background: #f38ba8; } .danger:hover { background: #eba0ac; }
-    .ml-btn { background: #cba6f7; color: #1e1e2e; } .ml-btn:hover { background: #b4befe; }
-    .success { background: #a6e3a1; color: #1e1e2e; }
+    .danger { background: #f38ba8; color: #1e1e2e; text-style: bold; } 
+    .danger:hover { background: #eba0ac; }
+    .ml-btn { background: #cba6f7; color: #1e1e2e; text-style: bold; } 
+    .ml-btn:hover { background: #b4befe; }
+    .success { background: #a6e3a1; color: #1e1e2e; text-style: bold; }
     """
     BINDINGS = [
         ("q", "quit", "Quit"),
@@ -742,7 +803,6 @@ class ShelvrApp(App[None]):
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         
-        # Toolbar
         with Horizontal(id="toolbar"):
             yield Button("🔄 Scan", variant="primary", id="scan-btn")
             yield Button("🧠 ML Scan", id="ml-btn", classes="ml-btn")
@@ -753,9 +813,7 @@ class ShelvrApp(App[None]):
             yield Button("🔀 Clusters", id="cluster-toggle-btn")
             yield Button("⌘ Cmd", id="cmd-btn")
             
-        # Main Bento Grid Layout
         with Horizontal(id="bento-grid"):
-            # Left Pane: File Table
             with Vertical(id="file-pane"):
                 yield Label("📂 Files")
                 yield Input(placeholder="Filter files...", id="filter-input")
@@ -764,7 +822,6 @@ class ShelvrApp(App[None]):
                     yield Switch(value=False, id="recursive-switch")
                 yield DataTable(id="file-table")
                 
-            # Center Pane: Inspector
             with Vertical(id="inspector-pane"):
                 yield Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label")
                 yield Horizontal(id="path-breadcrumbs")
@@ -777,7 +834,6 @@ class ShelvrApp(App[None]):
                     with TabPane("🧠 ML Intelligence"):
                         yield Static("", id="inspector-ml")
                         
-            # Right Pane: Context Rail
             with Vertical(id="context-rail"):
                 yield Label("📊 Dashboard", classes="rail-title")
                 yield Static("", id="stats-content")
@@ -805,7 +861,6 @@ class ShelvrApp(App[None]):
         self._update_action_rail()
         self.query_one("#suggestions-list", Vertical).mount(Static("Run a scan to see smart suggestions."))
 
-    # ── Actions ──
     def action_command_palette(self) -> None:
         self.push_screen(CommandPaletteScreen(), self._handle_command)
 
@@ -831,44 +886,23 @@ class ShelvrApp(App[None]):
         if fn:
             fn()
 
-    def action_scan(self) -> None:
-        self.run_scan(use_ml=False)
-
-    def action_scan_ml(self) -> None:
-        self.run_scan(use_ml=True)
-
-    def action_focus_filter(self) -> None:
-        self.query_one("#filter-input", Input).focus()
-
-    def action_browse(self) -> None:
-        self.open_browse_screen()
-
+    def action_scan(self) -> None: self.run_scan(use_ml=False)
+    def action_scan_ml(self) -> None: self.run_scan(use_ml=True)
+    def action_focus_filter(self) -> None: self.query_one("#filter-input", Input).focus()
+    def action_browse(self) -> None: self.open_browse_screen()
     def action_tools(self) -> None:
         self.push_screen(ToolsScreen(
             self.scan_result, self.settings, self.config.target_path,
             self._cluster_map, self._anomaly_paths, self._cleanup_scores, self._file_features,
         ), self._handle_tool_plan)
-
-    def action_settings(self) -> None:
-        self.push_screen(SettingsScreen(self.settings))
-
-    def action_history(self) -> None:
-        self.push_screen(HistoryScreen(self.history))
-
+    def action_settings(self) -> None: self.push_screen(SettingsScreen(self.settings))
+    def action_history(self) -> None: self.push_screen(HistoryScreen(self.history))
     def action_open_selected(self) -> None:
-        if self._highlighted_path:
-            self._open_file(self._highlighted_path)
-
+        if self._highlighted_path: self._open_file(self._highlighted_path)
     def action_reveal_selected(self) -> None:
-        if self._highlighted_path:
-            self._reveal_file(self._highlighted_path)
-
-    def action_delete_selected(self) -> None:
-        self.delete_selected()
-
-    def action_move_selected_to_category(self) -> None:
-        self.move_selected_to_category()
-
+        if self._highlighted_path: self._reveal_file(self._highlighted_path)
+    def action_delete_selected(self) -> None: self.delete_selected()
+    def action_move_selected_to_category(self) -> None: self.move_selected_to_category()
     def action_toggle_mark(self) -> None:
         if self._highlighted_path:
             path = self._highlighted_path
@@ -876,21 +910,16 @@ class ShelvrApp(App[None]):
                 self.marked_for_deletion = [p for p in self.marked_for_deletion if p != path]
             else:
                 self.marked_for_deletion = [*self.marked_for_deletion, path]
-
     def action_toggle_cluster_view(self) -> None:
         self.view_mode = "cluster" if self.view_mode == "category" else "category"
-
     def action_show_anomalies_only(self) -> None:
         self.show_only_anomalies = not self.show_only_anomalies
-
     def action_show_uncertain_only(self) -> None:
         self.show_only_uncertain = not self.show_only_uncertain
 
     def scroll_to_output(self) -> None:
-        try:
-            self.query_one("#inspector-pane", Container).scroll_home(animate=False)
-        except Exception:
-            pass
+        try: self.query_one("#inspector-pane", Container).scroll_home(animate=False)
+        except Exception: pass
 
     def open_browse_screen(self) -> None:
         def on_select(new_path: Path) -> None:
@@ -903,14 +932,12 @@ class ShelvrApp(App[None]):
 
     def _update_breadcrumbs(self) -> None:
         container = self.query_one("#path-breadcrumbs", Horizontal)
-        # FIX: Safely remove children to clear ID registry and prevent DuplicateIds error
-        for child in list(container.children):
-            child.remove()
-            
+        container.remove_children()
         parts = list(self.config.target_path.parts)
         for i, part in enumerate(parts):
-            path_so_far = Path(*parts[:i + 1])
-            btn = Button(part, id=f"bc-{i}")
+            # FIX: Use classes and custom attribute instead of ID to prevent DuplicateIds crash
+            btn = Button(part, classes="breadcrumb-btn")
+            btn.idx = i 
             btn.styles.width = "auto"
             btn.styles.min_width = 3
             btn.styles.height = 3
@@ -928,69 +955,46 @@ class ShelvrApp(App[None]):
                 container.mount(sep)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        btn = event.button.id
-        if btn and btn.startswith("bc-"):
-            idx = int(btn.split("-")[1])
-            parts = list(self.config.target_path.parts)
-            new_path = Path(*parts[:idx + 1])
-            object.__setattr__(self.config, "target_path", new_path)
-            self._update_breadcrumbs()
-            self.notify(f"Navigated to: {new_path.name}", title="Browse")
-            self.run_scan(use_ml=False)
+        # Handle Breadcrumb Clicks safely
+        if "breadcrumb-btn" in event.button.classes:
+            idx = getattr(event.button, "idx", None)
+            if idx is not None:
+                parts = list(self.config.target_path.parts)
+                new_path = Path(*parts[:idx + 1])
+                object.__setattr__(self.config, "target_path", new_path)
+                self._update_breadcrumbs()
+                self.notify(f"Navigated to: {new_path.name}", title="Browse")
+                self.run_scan(use_ml=False)
             return
-        if btn == "scan-btn":
-            self.run_scan(use_ml=False)
-        elif btn == "ml-btn":
-            self.run_scan(use_ml=True)
-        elif btn == "tools-btn":
-            self.action_tools()
-        elif btn == "settings-btn":
-            self.action_settings()
-        elif btn == "history-btn":
-            self.action_history()
-        elif btn == "browse-btn":
-            self.open_browse_screen()
-        elif btn == "cluster-toggle-btn":
-            self.action_toggle_cluster_view()
-        elif btn == "cmd-btn":
-            self.action_command_palette()
-        elif btn == "rail-open":
-            self.action_open_selected()
-        elif btn == "rail-reveal":
-            self.action_reveal_selected()
-        elif btn == "rail-rename":
-            self.rename_selected()
-        elif btn == "rail-delete":
-            self.delete_selected()
-        elif btn == "rail-move":
-            self.move_selected_to_category()
-        elif btn == "rail-similar":
-            self._show_related_files()
-        elif btn == "rail-mark":
-            self.action_toggle_mark()
-        elif btn == "rail-cleanup":
-            self._preview_smart_cleanup()
-        elif btn == "rail-archive":
-            self._preview_archive_old()
-        elif btn == "suggest-archive":
-            self._preview_archive_old()
-        elif btn == "suggest-cleanup":
-            self._preview_smart_cleanup()
-        elif btn == "suggest-quarantine":
-            self._quarantine_anomalies()
-        elif btn == "suggest-mapping":
-            self.action_tools()
-        elif btn == "suggest-sweeper":
-            self.action_tools()
-        elif btn == "suggest-anomalies":
-            self.show_only_anomalies = True
+
+        btn = event.button.id
+        if btn == "scan-btn": self.run_scan(use_ml=False)
+        elif btn == "ml-btn": self.run_scan(use_ml=True)
+        elif btn == "tools-btn": self.action_tools()
+        elif btn == "settings-btn": self.action_settings()
+        elif btn == "history-btn": self.action_history()
+        elif btn == "browse-btn": self.open_browse_screen()
+        elif btn == "cluster-toggle-btn": self.action_toggle_cluster_view()
+        elif btn == "cmd-btn": self.action_command_palette()
+        elif btn == "rail-open": self.action_open_selected()
+        elif btn == "rail-reveal": self.action_reveal_selected()
+        elif btn == "rail-rename": self.rename_selected()
+        elif btn == "rail-delete": self.delete_selected()
+        elif btn == "rail-move": self.move_selected_to_category()
+        elif btn == "rail-similar": self._show_related_files()
+        elif btn == "rail-mark": self.action_toggle_mark()
+        elif btn == "rail-cleanup": self._preview_smart_cleanup()
+        elif btn == "rail-archive": self._preview_archive_old()
+        elif btn == "suggest-archive": self._preview_archive_old()
+        elif btn == "suggest-cleanup": self._preview_smart_cleanup()
+        elif btn == "suggest-quarantine": self._quarantine_anomalies()
+        elif btn == "suggest-mapping": self.action_tools()
+        elif btn == "suggest-sweeper": self.action_tools()
+        elif btn == "suggest-anomalies": self.show_only_anomalies = True
 
     def _update_action_rail(self) -> None:
         rail = self.query_one("#action-rail", Vertical)
-        # FIX: Safely remove children
-        for child in list(rail.children):
-            child.remove()
-            
+        for child in list(rail.children): child.remove()
         has_sel = self._highlighted_path is not None
         if has_sel:
             rail.mount(Button("🚀 Open", id="rail-open", variant="primary"))
@@ -1006,8 +1010,7 @@ class ShelvrApp(App[None]):
             rail.mount(Button("📦 Archive Old", id="rail-archive"))
 
     def _handle_tool_plan(self, plans: list[dict]) -> None:
-        if not plans:
-            return
+        if not plans: return
         self.push_screen(DryRunScreen(plans), lambda c: self._execute_plans(plans, c))
 
     def _execute_plans(self, plans: list[dict], confirmed: bool) -> None:
@@ -1018,8 +1021,7 @@ class ShelvrApp(App[None]):
             worker = get_current_worker()
             success = 0
             for plan in plans:
-                if worker.is_cancelled:
-                    break
+                if worker.is_cancelled: break
                 try:
                     src = Path(plan["source"])
                     if plan["action"] in ("move", "archive"):
@@ -1038,7 +1040,6 @@ class ShelvrApp(App[None]):
             self.call_from_thread(lambda: (self.notify(f"✅ {success}/{len(plans)} done", title="Done"), self.run_scan(use_ml=False)))
         self.run_worker(do_work, name="execute_plans", thread=True)
 
-    # ── Scanning ──
     def run_scan(self, use_ml: bool = False) -> Worker[None]:
         self.scan_result = None
         self._cluster_map = {}
@@ -1074,7 +1075,6 @@ class ShelvrApp(App[None]):
         def hide_progress() -> None:
             self.call_from_thread(lambda: self.query_one("#progress", ProgressBar).remove_class("visible"))
         try:
-            # ── Path validation ──
             target = self.config.target_path
             if not target.exists():
                 self.call_from_thread(lambda: self.notify(f"❌ Folder not found: {target}", severity="error"))
@@ -1097,7 +1097,7 @@ class ShelvrApp(App[None]):
                 enable_hashing=self.config.enable_hashing,
             )
             result = scanner.scan(use_ml=use_ml, progress_callback=update_progress, recursive=recursive)
-            # ── ML Post-Processing ──
+            
             clusters: dict[str, int] = {}
             anomalies: set[str] = set()
             anomaly_scores: dict[str, float] = {}
@@ -1150,14 +1150,11 @@ class ShelvrApp(App[None]):
                     anomalies.add(f.path)
             entropy = _entropy(cluster_histogram)
             self._folder_entropy = entropy
-            if entropy < 0.3:
-                profile = "Focused Workspace"
-            elif entropy < 0.7:
-                profile = "Mixed Content"
-            else:
-                profile = "Chaotic Dump"
-            if len(anomalies) / total > 0.15:
-                profile += " | High Anomaly Rate"
+            if entropy < 0.3: profile = "Focused Workspace"
+            elif entropy < 0.7: profile = "Mixed Content"
+            else: profile = "Chaotic Dump"
+            if len(anomalies) / total > 0.15: profile += " | High Anomaly Rate"
+            
             last_hist = self.history.get_last_histogram()
             drift = None
             if last_hist:
@@ -1170,11 +1167,10 @@ class ShelvrApp(App[None]):
                     p_curr = cluster_histogram.get(k, 0) / total_curr
                     m = (p_last + p_curr) / 2
                     if m > 0:
-                        if p_last > 0:
-                            js_div += p_last * math.log2(p_last / m)
-                        if p_curr > 0:
-                            js_div += p_curr * math.log2(p_curr / m)
+                        if p_last > 0: js_div += p_last * math.log2(p_last / m)
+                        if p_curr > 0: js_div += p_curr * math.log2(p_curr / m)
                 drift = js_div / 2
+                
             def apply_result() -> None:
                 self.scan_result = result
                 self.marked_for_deletion = []
@@ -1201,13 +1197,15 @@ class ShelvrApp(App[None]):
                 "entropy": entropy,
             })
         except Exception as exc:
-            self.logger.exception("Scan failed")
-            set_status(f"❌ Scan failed: {exc}")
+            tb = traceback.format_exc()
+            self.logger.error(f"Scan failed:\n{tb}")
+            err_msg = f"{type(exc).__name__}: {exc}"
+            set_status(f"❌ Scan failed: {err_msg}")
+            self.call_from_thread(lambda m=err_msg: self.notify(f"Scan failed: {m}", severity="error", timeout=10))
             self.call_from_thread(self.scroll_to_output)
         finally:
             hide_progress()
 
-    # ── Watchers ──
     def watch_scan_result(self, result: ScanResult | None) -> None:
         if result is not None:
             self.refresh_table()
@@ -1260,11 +1258,9 @@ class ShelvrApp(App[None]):
         path_str = str(event.row_key.value)
         self._highlighted_path = path_str
         self._update_action_rail()
-        if self.scan_result is None:
-            return
+        if self.scan_result is None: return
         file_info = next((f for f in self.scan_result.files if f.path == path_str), None)
-        if file_info is None:
-            return
+        if file_info is None: return
         self._render_inspector(file_info)
 
     def _render_inspector(self, file_info: FileInfo) -> None:
@@ -1276,8 +1272,7 @@ class ShelvrApp(App[None]):
             created = datetime.fromtimestamp(getattr(st, "st_birthtime", st.st_ctime))
             created_str = created.strftime("%Y-%m-%d %H:%M:%S")
             perms = oct(st.st_mode)[-3:]
-        except Exception:
-            pass
+        except Exception: pass
         cluster_id = self._cluster_map.get(file_info.path, -1)
         anomaly = file_info.path in self._anomaly_paths
         conf = self._confidence_map.get(file_info.path, 0.0)
@@ -1288,7 +1283,6 @@ class ShelvrApp(App[None]):
         anomaly_str = "  [anomaly-badge]⚠️ ANOMALY[/]" if anomaly else ""
         conf_cls = "confidence-high" if conf >= 0.7 else "confidence-mid" if conf >= 0.4 else "confidence-low"
         conf_bar = "█" * int(conf * 10) + "░" * (10 - int(conf * 10))
-        # ── Overview Tab ──
         overview_lines = [
             f"[b]Name:[/b]        {file_info.name}",
             f"[b]Path:[/b]        {file_info.path}",
@@ -1301,10 +1295,9 @@ class ShelvrApp(App[None]):
             f"[b]Confidence:[/b]  [{conf_cls}]{conf_bar} {conf:.0%}[/]",
             f"[b]Clean Score:[/b] [cleanup-score]{cleanup:.0f}/100[/]",
         ]
-        if file_info.hash:
-            overview_lines.append(f"[b]Hash:[/b]        {file_info.hash}")
+        if file_info.hash: overview_lines.append(f"[b]Hash:[/b]        {file_info.hash}")
         self.query_one("#inspector-overview", Static).update("\n".join(overview_lines))
-        # ── Preview Tab ──
+        
         preview_text = self._get_text_preview(file_info.path, max_lines=50)
         if preview_text:
             ext = file_info.extension.lower().lstrip(".")
@@ -1317,18 +1310,16 @@ class ShelvrApp(App[None]):
                 self.query_one("#inspector-preview", Static).update(f"[preview-box]{preview_text}[/preview-box]")
         else:
             self.query_one("#inspector-preview", Static).update("[dim]No text preview available for this file type.[/dim]")
-        # ── ML Intelligence Tab ──
+            
         ml_lines: list[str] = []
         if reasons:
             ml_lines.append("[b]🚨 Anomaly Explanation[/b]")
-            for r in reasons[:3]:
-                ml_lines.append(f"  • {r}")
+            for r in reasons[:3]: ml_lines.append(f"  • {r}")
             ml_lines.append("")
         ml_lines.append(f"[b]Cluster:[/b]       {cluster_label} (ID {cluster_id})" if cluster_id >= 0 else "[b]Cluster:[/b]       —")
         ml_lines.append(f"[b]Confidence:[/b]    {conf:.1%}")
         ml_lines.append(f"[b]Clean Score:[/b]   {cleanup:.0f}/100")
         ml_lines.append("")
-        # Anomaly Map ASCII
         if self._cluster_histogram and cluster_id >= 0:
             ml_lines.append("[b]Cluster Map[/b]")
             for cid in sorted(self._cluster_histogram.keys())[:5]:
@@ -1338,7 +1329,6 @@ class ShelvrApp(App[None]):
             if len(self._cluster_histogram) > 5:
                 ml_lines.append(f"  ... and {len(self._cluster_histogram) - 5} more clusters")
             ml_lines.append("")
-        # Per-file history
         file_history = [e for e in self.history.entries if any(file_info.path in s for s in e.get("sources", [])) or any(file_info.path in d for d in e.get("dests", []))]
         if file_history:
             ml_lines.append("[b]📜 Recent Actions[/b]")
@@ -1361,34 +1351,27 @@ class ShelvrApp(App[None]):
                         lines.append("...")
                         break
                     stripped = line.rstrip()
-                    if len(stripped) > 80:
-                        stripped = stripped[:77] + "..."
+                    if len(stripped) > 80: stripped = stripped[:77] + "..."
                     lines.append(stripped)
                 return "\n".join(lines) if lines else None
-        except Exception:
-            return None
+        except Exception: return None
 
     def _show_related_files(self) -> None:
-        if not self._highlighted_path or not self._file_features:
-            return
+        if not self._highlighted_path or not self._file_features: return
         target_feat = self._file_features.get(self._highlighted_path)
-        if target_feat is None:
-            return
+        if target_feat is None: return
         related: list[tuple[str, float]] = []
         for path, feat in self._file_features.items():
-            if path == self._highlighted_path:
-                continue
+            if path == self._highlighted_path: continue
             sim = _cosine_similarity(target_feat, feat)
-            if sim > 0.5:
-                related.append((path, sim))
+            if sim > 0.5: related.append((path, sim))
         related.sort(key=lambda x: x[1], reverse=True)
         self.push_screen(RelatedFilesScreen(self._highlighted_path, related))
 
     def refresh_table(self) -> None:
         table = self.query_one("#file-table", DataTable)
         table.clear()
-        if self.scan_result is None or not self.scan_result.files:
-            return
+        if self.scan_result is None or not self.scan_result.files: return
         files = list(self.scan_result.files)
         if self._current_filter:
             q = self._current_filter.lower()
@@ -1399,8 +1382,6 @@ class ShelvrApp(App[None]):
             files = [f for f in files if self._confidence_map.get(f.path, 1.0) < 0.5]
         if self.view_mode == "cluster":
             files = sorted(files, key=lambda f: (self._cluster_map.get(f.path, 999), f.name.lower()))
-            if table.columns:
-                table.columns[3].label = "Cluster"
         else:
             sort_keys = {
                 0: lambda f: f.name.lower(), 1: lambda f: f.size_mb,
@@ -1408,8 +1389,7 @@ class ShelvrApp(App[None]):
                 4: lambda f: self._confidence_map.get(f.path, 0.0),
             }
             files = sorted(files, key=sort_keys.get(self._sort_column, lambda f: f.modified), reverse=self._sort_reverse)
-            if table.columns:
-                table.columns[3].label = "Category"
+            
         for fi in files[:300]:
             is_marked = fi.path in self.marked_for_deletion
             is_anomaly = fi.path in self._anomaly_paths
@@ -1444,19 +1424,14 @@ class ShelvrApp(App[None]):
             f"📁 {total_files} files | 💾 {format_size(total_size)}",
             "",
         ]
-        # Profile badge
         profile_cls = "chaotic" if "Chaotic" in self._folder_profile else "mixed" if "Mixed" in self._folder_profile else ""
         self.query_one("#profile-badge", Static).update(f"📊 Profile: {self._folder_profile}")
         badge = self.query_one("#profile-badge", Static)
         badge.remove_class("chaotic", "mixed")
-        if profile_cls:
-            badge.add_class(profile_cls)
-        # Drift indicator
+        if profile_cls: badge.add_class(profile_cls)
         if self._drift_delta is not None:
             arrow = "↑" if self._drift_delta > 0.1 else "→" if self._drift_delta > 0.02 else "↓"
             lines.append(f"📈 Drift: {arrow} {self._drift_delta:.2f} vs last scan")
-        
-        # FIX 3: Unindent this line so it always shows
         lines.append("📂 Top Categories:")
         for cat, count in sorted(categories.items(), key=lambda x: x[1], reverse=True)[:6]:
             bar_len = int((count / total_files) * 10)
@@ -1472,15 +1447,12 @@ class ShelvrApp(App[None]):
 
     def update_suggestions(self) -> None:
         suggestions_list = self.query_one("#suggestions-list", Vertical)
-        # FIX: Safely remove children
-        for child in list(suggestions_list.children):
-            child.remove()
-            
+        for child in list(suggestions_list.children): child.remove()
         if self.scan_result is None or not self.scan_result.files:
             suggestions_list.mount(Static("Run a scan to see smart suggestions."))
             return
         files = self.scan_result.files
-        cards: list[tuple[str, str, str, str]] = []  # (title, desc, btn_id, btn_text)
+        cards: list[tuple[str, str, str, str]] = []
         risky = [f for f in files if f.category in ("executable", "config") and f.extension in (".exe", ".bat", ".cmd", ".msi", ".sh", ".bin", ".appimage")]
         if risky:
             cards.append(("🛡️ Risky Files", f"{len(risky)} potentially dangerous files detected.", "suggest-quarantine", "Quarantine All"))
@@ -1553,26 +1525,19 @@ class ShelvrApp(App[None]):
         self.push_screen(DryRunScreen(plans, title="🛡️ Quarantine Anomalies"), lambda c: self._execute_plans(plans, c))
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        if event.row_key is None:
-            return
+        if event.row_key is None: return
         path = str(event.row_key.value)
         if path in self.marked_for_deletion:
             self.marked_for_deletion = [p for p in self.marked_for_deletion if p != path]
         else:
             self.marked_for_deletion = [*self.marked_for_deletion, path]
 
-    # ── Single File Actions ──
     def open_selected(self) -> None:
-        if self._highlighted_path:
-            self._open_file(self._highlighted_path)
-
+        if self._highlighted_path: self._open_file(self._highlighted_path)
     def reveal_selected(self) -> None:
-        if self._highlighted_path:
-            self._reveal_file(self._highlighted_path)
-
+        if self._highlighted_path: self._reveal_file(self._highlighted_path)
     def rename_selected(self) -> None:
-        if not self._highlighted_path:
-            return
+        if not self._highlighted_path: return
         current = Path(self._highlighted_path).name
         def on_rename(new_name: str | None) -> None:
             if new_name and new_name != current:
@@ -1586,10 +1551,8 @@ class ShelvrApp(App[None]):
                 except Exception as exc:
                     self.notify(f"Rename failed: {exc}", severity="error")
         self.push_screen(RenameScreen(current), on_rename)
-
     def delete_selected(self) -> None:
-        if not self._highlighted_path:
-            return
+        if not self._highlighted_path: return
         safe_mode = True
         total_size = 0.0
         if self.scan_result:
@@ -1609,13 +1572,10 @@ class ShelvrApp(App[None]):
                     self.notify("Deleted (permanent).", severity="warning")
                 self.run_scan(use_ml=False)
         self.push_screen(ConfirmDeleteScreen(1, total_size, safe_mode), handle_confirm)
-
     def move_selected_to_category(self) -> None:
-        if not self._highlighted_path or not self.scan_result:
-            return
+        if not self._highlighted_path or not self.scan_result: return
         file_info = next((f for f in self.scan_result.files if f.path == self._highlighted_path), None)
-        if not file_info:
-            return
+        if not file_info: return
         dest = self.config.target_path / file_info.category / file_info.name
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1628,24 +1588,17 @@ class ShelvrApp(App[None]):
 
     def _open_file(self, path: str) -> None:
         try:
-            if sys.platform == "win32":
-                os.startfile(path)
-            elif sys.platform == "darwin":
-                subprocess.run(["open", path], check=False)
-            else:
-                subprocess.run(["xdg-open", path], check=False)
+            if sys.platform == "win32": os.startfile(path)
+            elif sys.platform == "darwin": subprocess.run(["open", path], check=False)
+            else: subprocess.run(["xdg-open", path], check=False)
         except Exception as exc:
             self.notify(f"Cannot open: {exc}", severity="error")
-
     def _reveal_file(self, path: str) -> None:
         try:
             p = Path(path)
-            if sys.platform == "win32":
-                subprocess.run(["explorer", "/select,", str(p.resolve())], check=False)
-            elif sys.platform == "darwin":
-                subprocess.run(["open", "-R", str(p)], check=False)
-            else:
-                subprocess.run(["xdg-open", str(p.parent)], check=False)
+            if sys.platform == "win32": subprocess.run(["explorer", "/select,", str(p.resolve())], check=False)
+            elif sys.platform == "darwin": subprocess.run(["open", "-R", str(p)], check=False)
+            else: subprocess.run(["xdg-open", str(p.parent)], check=False)
         except Exception as exc:
             self.notify(f"Cannot reveal: {exc}", severity="error")
 
