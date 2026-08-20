@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import uuid
 from collections import Counter
 from datetime import datetime, timedelta
 from functools import partial
@@ -139,14 +140,17 @@ class HistoryManager:
     def _load(self) -> list[dict]:
         if self.history_file.exists():
             try:
-                return json.loads(self.history_file.read_text())
+                return json.loads(self.history_file.read_text(encoding="utf-8"))
             except Exception:
                 return []
         return []
 
     def save(self) -> None:
         self.history_file.parent.mkdir(parents=True, exist_ok=True)
-        self.history_file.write_text(json.dumps(self.entries, indent=2, default=str))
+        self.history_file.write_text(
+            json.dumps(self.entries, indent=2, default=str),
+            encoding="utf-8",
+        )
 
     def add(
         self,
@@ -181,11 +185,15 @@ class HistoryManager:
 
     def to_report(self) -> str:
         lines = ["timestamp,action,source,dest,status"]
+
         for e in self.entries:
             status = "undone" if e.get("undone") else "completed"
-            dests = e.get("dests", []) or [""] * len(e.get("sources", []))
-            for s, d in zip(e.get("sources", []), dests):
+            sources = e.get("sources", [])
+            dests = e.get("dests", []) or [""] * len(sources)
+
+            for s, d in zip(sources, dests):
                 lines.append(f"{e['timestamp']},{e['action']},{s},{d},{status}")
+
         return "\n".join(lines)
 
     def get_last_histogram(self) -> dict[str, int] | None:
@@ -204,10 +212,12 @@ class AppSettings:
         self.ignore_patterns: list[str] = data.get("ignore_patterns", [])
         self.custom_rules: list[dict] = data.get("custom_rules", [])
         self.quarantine_path: str = data.get(
-            "quarantine_path", str(Path.home() / "shelvr_quarantine")
+            "quarantine_path",
+            str(Path.home() / "shelvr_quarantine"),
         )
         self.archive_path: str = data.get(
-            "archive_path", str(Path.home() / "shelvr_archive")
+            "archive_path",
+            str(Path.home() / "shelvr_archive"),
         )
         self.archive_days: int = int(data.get("archive_days", 90))
         self.cluster_labels: dict[str, str] = data.get("cluster_labels", {})
@@ -215,7 +225,7 @@ class AppSettings:
     def _load(self) -> dict:
         if self.settings_file.exists():
             try:
-                return json.loads(self.settings_file.read_text())
+                return json.loads(self.settings_file.read_text(encoding="utf-8"))
             except Exception:
                 return {}
         return {}
@@ -233,7 +243,8 @@ class AppSettings:
                     "cluster_labels": self.cluster_labels,
                 },
                 indent=2,
-            )
+            ),
+            encoding="utf-8",
         )
 
     def is_ignored(self, path: str) -> bool:
@@ -252,16 +263,62 @@ class AppSettings:
 
 
 # ────────────────────────────────
+# Shared Modal CSS
+# ────────────────────────────────
+
+_MODAL_BASE_CSS = """
+.modal-header {
+    height: 3;
+    background: #313244;
+    padding: 0 1;
+}
+.modal-title {
+    width: 1fr;
+    content-align: left middle;
+    color: #cdd6f4;
+    text-style: bold;
+}
+.modal-close {
+    width: 3;
+    height: 3;
+    background: #f38ba8;
+    color: #1e1e2e;
+    text-style: bold;
+    border: none;
+    padding: 0;
+}
+.modal-close:hover {
+    background: #eba0ac;
+}
+.modal-body {
+    padding: 1;
+}
+.modal-actions {
+    height: auto;
+    margin-top: 1;
+    grid-size: 1;
+    grid-gutter: 0;
+}
+.modal-actions Button {
+    width: 100%;
+}
+"""
+
+
+# ────────────────────────────────
 # Modals
 # ────────────────────────────────
 
 class ConfirmDeleteScreen(ModalScreen[bool]):
-    CSS = """
+    CSS = _MODAL_BASE_CSS + """
     ConfirmDeleteScreen { align: center middle; }
     .modal-dialog { width: 62; height: 12; }
-    .question { height: 1fr; width: 1fr; content-align: center middle; margin-bottom: 1; }
-    .modal-actions { grid-size: 1; height: auto; }
-    .modal-actions Button { width: 100%; }
+    .question {
+        height: 1fr;
+        width: 1fr;
+        content-align: center middle;
+        margin-bottom: 1;
+    }
     """
 
     def __init__(self, count: int, total_size: float, safe_mode: bool) -> None:
@@ -272,15 +329,18 @@ class ConfirmDeleteScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         mode = "Recycle Bin" if self.safe_mode else "PERMANENT"
+
         with Container(classes="modal-dialog"):
             with Horizontal(classes="modal-header"):
                 yield Static("Confirm Delete", classes="modal-title")
                 yield Button("✕", classes="modal-close")
+
             with Vertical(classes="modal-body"):
                 yield Static(
                     f"Delete {self.count} file(s) ({format_size(self.total_size)})?\nMode: {mode}",
                     classes="question",
                 )
+
                 with Grid(classes="modal-actions"):
                     yield Button("🗑️ Delete", variant="error", classes="confirm-delete")
 
@@ -292,13 +352,21 @@ class ConfirmDeleteScreen(ModalScreen[bool]):
 
 
 class BrowseScreen(ModalScreen[Path]):
-    CSS = """
+    CSS = _MODAL_BASE_CSS + """
     BrowseScreen { align: center middle; }
     .modal-dialog { width: 78; height: 38; }
-    .current-path { color: #a6adc8; text-style: italic; text-align: center; margin-bottom: 1; }
-    DirectoryTree { height: 1fr; background: #1e1e2e; border: solid #313244; margin-bottom: 1; }
-    .modal-actions { grid-size: 1; height: auto; }
-    .modal-actions Button { width: 100%; }
+    .current-path {
+        color: #a6adc8;
+        text-style: italic;
+        text-align: center;
+        margin-bottom: 1;
+    }
+    DirectoryTree {
+        height: 1fr;
+        background: #1e1e2e;
+        border: solid #313244;
+        margin-bottom: 1;
+    }
     """
 
     def __init__(self, start_path: Path) -> None:
@@ -311,17 +379,24 @@ class BrowseScreen(ModalScreen[Path]):
             with Horizontal(classes="modal-header"):
                 yield Static("📂 Select Folder to Scan", classes="modal-title")
                 yield Button("✕", classes="modal-close")
+
             with Vertical(classes="modal-body"):
                 yield Static(str(self.start_path), classes="current-path")
                 yield DirectoryTree(self.start_path)
+
                 with Grid(classes="modal-actions"):
-                    yield Button("✅ Select Folder", variant="success", classes="confirm-browse")
+                    yield Button(
+                        "✅ Select Folder",
+                        variant="success",
+                        classes="confirm-browse",
+                    )
 
     def on_mount(self) -> None:
         self.query_one(DirectoryTree).focus()
 
     def on_directory_tree_directory_selected(
-        self, event: DirectoryTree.DirectorySelected
+        self,
+        event: DirectoryTree.DirectorySelected,
     ) -> None:
         self._selected_path = event.path
         self.query_one(".current-path", Static).update(str(event.path))
@@ -334,12 +409,17 @@ class BrowseScreen(ModalScreen[Path]):
 
 
 class DryRunScreen(ModalScreen[bool]):
-    CSS = """
+    CSS = _MODAL_BASE_CSS + """
     DryRunScreen { align: center middle; }
     .modal-dialog { width: 92; height: 42; }
-    .dry-list { height: 1fr; background: #1e1e2e; border: solid #313244; padding: 0 1; overflow-y: auto; margin-bottom: 1; }
-    .modal-actions { grid-size: 1; height: auto; }
-    .modal-actions Button { width: 100%; }
+    .dry-list {
+        height: 1fr;
+        background: #1e1e2e;
+        border: solid #313244;
+        padding: 0 1;
+        overflow-y: auto;
+        margin-bottom: 1;
+    }
     .dry-move { color: #89b4fa; }
     .dry-delete { color: #f38ba8; }
     .dry-archive { color: #f9e2af; }
@@ -355,6 +435,7 @@ class DryRunScreen(ModalScreen[bool]):
             with Horizontal(classes="modal-header"):
                 yield Static(self.title, classes="modal-title")
                 yield Button("✕", classes="modal-close")
+
             with Vertical(classes="modal-body"):
                 lines = []
 
@@ -379,7 +460,11 @@ class DryRunScreen(ModalScreen[bool]):
                 )
 
                 with Grid(classes="modal-actions"):
-                    yield Button("✅ Execute", variant="success", classes="confirm-dry-run")
+                    yield Button(
+                        "✅ Execute",
+                        variant="success",
+                        classes="confirm-dry-run",
+                    )
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if "modal-close" in event.button.classes:
@@ -389,12 +474,10 @@ class DryRunScreen(ModalScreen[bool]):
 
 
 class RenameScreen(ModalScreen[str | None]):
-    CSS = """
+    CSS = _MODAL_BASE_CSS + """
     RenameScreen { align: center middle; }
     .modal-dialog { width: 64; height: 12; }
     .rename-input { margin-bottom: 1; }
-    .modal-actions { grid-size: 1; height: auto; }
-    .modal-actions Button { width: 100%; }
     """
 
     def __init__(self, current_name: str) -> None:
@@ -406,10 +489,16 @@ class RenameScreen(ModalScreen[str | None]):
             with Horizontal(classes="modal-header"):
                 yield Static("✏️ Rename File", classes="modal-title")
                 yield Button("✕", classes="modal-close")
+
             with Vertical(classes="modal-body"):
                 yield Input(value=self.current_name, classes="rename-input")
+
                 with Grid(classes="modal-actions"):
-                    yield Button("Rename", variant="success", classes="confirm-rename")
+                    yield Button(
+                        "Rename",
+                        variant="success",
+                        classes="confirm-rename",
+                    )
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if "modal-close" in event.button.classes:
@@ -419,10 +508,16 @@ class RenameScreen(ModalScreen[str | None]):
 
 
 class RelatedFilesScreen(ModalScreen[None]):
-    CSS = """
+    CSS = _MODAL_BASE_CSS + """
     RelatedFilesScreen { align: center middle; }
     .modal-dialog { width: 84; height: 42; }
-    .rel-list { height: 1fr; background: #1e1e2e; border: solid #313244; padding: 0 1; overflow-y: auto; }
+    .rel-list {
+        height: 1fr;
+        background: #1e1e2e;
+        border: solid #313244;
+        padding: 0 1;
+        overflow-y: auto;
+    }
     .rel-high { color: #a6e3a1; }
     .rel-mid { color: #f9e2af; }
     .rel-low { color: #fab387; }
@@ -441,11 +536,19 @@ class RelatedFilesScreen(ModalScreen[None]):
                     classes="modal-title",
                 )
                 yield Button("✕", classes="modal-close")
+
             with Vertical(classes="modal-body"):
                 lines = []
+
                 for path, sim in self.related[:20]:
                     pct = int(sim * 100)
-                    cls = "rel-high" if pct >= 80 else "rel-mid" if pct >= 50 else "rel-low"
+                    cls = (
+                        "rel-high"
+                        if pct >= 80
+                        else "rel-mid"
+                        if pct >= 50
+                        else "rel-low"
+                    )
                     bar = "█" * (pct // 10) + "░" * (10 - pct // 10)
                     lines.append(f"[{cls}]{bar} {pct}%  {Path(path).name}[/]")
 
@@ -459,11 +562,17 @@ class RelatedFilesScreen(ModalScreen[None]):
 
 
 class CommandPaletteScreen(ModalScreen[str | None]):
-    CSS = """
+    CSS = _MODAL_BASE_CSS + """
     CommandPaletteScreen { align: center middle; }
     .modal-dialog { width: 76; height: 32; }
     .cp-input { margin-bottom: 1; }
-    .cp-list { height: 1fr; background: #1e1e2e; border: solid #313244; padding: 0 1; overflow-y: auto; }
+    .cp-list {
+        height: 1fr;
+        background: #1e1e2e;
+        border: solid #313244;
+        padding: 0 1;
+        overflow-y: auto;
+    }
     """
 
     COMMANDS = [
@@ -488,6 +597,7 @@ class CommandPaletteScreen(ModalScreen[str | None]):
             with Horizontal(classes="modal-header"):
                 yield Static("⌘ Command Palette", classes="modal-title")
                 yield Button("✕", classes="modal-close")
+
             with Vertical(classes="modal-body"):
                 yield Input(placeholder="Type a command...", classes="cp-input")
                 yield Static(
@@ -505,6 +615,7 @@ class CommandPaletteScreen(ModalScreen[str | None]):
             for cmd, icon, name in self.COMMANDS
             if q in name.lower() or q in cmd.lower()
         ]
+
         self.query_one(".cp-list", Static).update(
             "\n".join(f"  {icon}  {name}" for _, icon, name in filtered)
             if filtered
@@ -513,10 +624,12 @@ class CommandPaletteScreen(ModalScreen[str | None]):
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         q = event.value.lower().strip().replace(" ", "_")
+
         for cmd, _, _ in self.COMMANDS:
             if q == cmd or q in cmd:
                 self.dismiss(cmd)
                 return
+
         self.dismiss(None)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -528,7 +641,7 @@ class CommandPaletteScreen(ModalScreen[str | None]):
 
 
 class ToolsScreen(ModalScreen[list[dict]]):
-    CSS = """
+    CSS = _MODAL_BASE_CSS + """
     ToolsScreen { align: center middle; }
     .modal-dialog { width: 86; height: 46; overflow-y: auto; }
     Collapsible { margin-bottom: 1; }
@@ -547,6 +660,7 @@ class ToolsScreen(ModalScreen[list[dict]]):
         file_features: dict[str, list[float]],
     ) -> None:
         super().__init__()
+
         self._scan = scan_result
         self._settings = settings
         self._target_path = target_path
@@ -560,6 +674,7 @@ class ToolsScreen(ModalScreen[list[dict]]):
             with Horizontal(classes="modal-header"):
                 yield Static("🔧 Advanced Tools", classes="modal-title")
                 yield Button("✕", classes="modal-close")
+
             with Vertical(classes="modal-body"):
                 with Collapsible(title="📁 Smart Folder Mapping", collapsed=False):
                     yield Static("Move files into emoji category subfolders.")
@@ -575,7 +690,10 @@ class ToolsScreen(ModalScreen[list[dict]]):
 
                 with Collapsible(title="🔍 ML Similarity Sweeper", collapsed=True):
                     yield Static("Find similar files using ML feature vectors.")
-                    yield Input(value="0.85", classes="tool-input sim-threshold-input")
+                    yield Input(
+                        value="0.85",
+                        classes="tool-input sim-threshold-input",
+                    )
                     yield Button("Preview Similar Files", classes="preview-sim-btn")
 
                 with Collapsible(title="📦 Smart Archiving", collapsed=True):
@@ -590,7 +708,10 @@ class ToolsScreen(ModalScreen[list[dict]]):
 
                 with Collapsible(title="🧹 Smart Cleanup", collapsed=True):
                     yield Static("Auto-mark safest files for cleanup based on ML score.")
-                    yield Input(value="10", classes="tool-input cleanup-count-input")
+                    yield Input(
+                        value="10",
+                        classes="tool-input cleanup-count-input",
+                    )
                     yield Button("Preview Cleanup Plan", classes="preview-cleanup-btn")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -607,8 +728,10 @@ class ToolsScreen(ModalScreen[list[dict]]):
         plans: list[dict] = []
 
         if "preview-move-btn" in classes:
-            base = Path(self.query_one(".smart-move-input", Input).value.strip() or self._target_path)
-            base = base.expanduser()
+            base = Path(
+                self.query_one(".smart-move-input", Input).value.strip()
+                or self._target_path
+            ).expanduser()
 
             for f in self._scan.files:
                 if self._settings.is_ignored(f.path):
@@ -618,7 +741,6 @@ class ToolsScreen(ModalScreen[list[dict]]):
                 dest = cat_dir / f.name
 
                 try:
-                    # Detect if already organized in the correct category folder
                     if Path(f.path).resolve().parent == cat_dir.resolve():
                         continue
                 except Exception:
@@ -635,14 +757,17 @@ class ToolsScreen(ModalScreen[list[dict]]):
 
         elif "preview-dupes-btn" in classes:
             hash_map: dict[str, list[FileInfo]] = {}
+
             for f in self._scan.files:
                 h = f.hash
+
                 if h is None:
                     try:
                         with open(f.path, "rb") as fh:
                             h = hashlib.md5(fh.read(1024 * 1024)).hexdigest()
                     except Exception:
                         continue
+
                 if h:
                     hash_map.setdefault(h, []).append(f)
 
@@ -653,7 +778,9 @@ class ToolsScreen(ModalScreen[list[dict]]):
 
         elif "preview-sim-btn" in classes:
             try:
-                threshold = float(self.query_one(".sim-threshold-input", Input).value or 0.85)
+                threshold = float(
+                    self.query_one(".sim-threshold-input", Input).value or 0.85
+                )
             except ValueError:
                 threshold = 0.85
 
@@ -690,7 +817,10 @@ class ToolsScreen(ModalScreen[list[dict]]):
                         break
 
         elif "preview-archive-btn" in classes:
-            archive_root = Path(self.query_one(".archive-path-input", Input).value).expanduser()
+            archive_root = Path(
+                self.query_one(".archive-path-input", Input).value
+            ).expanduser()
+
             cutoff = datetime.now() - timedelta(days=self._settings.archive_days)
 
             for f in self._scan.files:
@@ -731,12 +861,10 @@ class ToolsScreen(ModalScreen[list[dict]]):
 
 
 class SettingsScreen(ModalScreen[None]):
-    CSS = """
+    CSS = _MODAL_BASE_CSS + """
     SettingsScreen { align: center middle; }
     .modal-dialog { width: 86; height: 46; overflow-y: auto; }
     TextArea { height: 6; margin-bottom: 1; }
-    .modal-actions { grid-size: 1; height: auto; margin-top: 1; }
-    .modal-actions Button { width: 100%; }
     """
 
     def __init__(self, settings: AppSettings) -> None:
@@ -748,6 +876,7 @@ class SettingsScreen(ModalScreen[None]):
             with Horizontal(classes="modal-header"):
                 yield Static("⚙️ Settings", classes="modal-title")
                 yield Button("✕", classes="modal-close")
+
             with Vertical(classes="modal-body"):
                 yield Label("🚫 Ignore Patterns (one per line):")
                 yield TextArea(
@@ -765,10 +894,16 @@ class SettingsScreen(ModalScreen[None]):
                 yield Input(value=self._settings.archive_path, classes="archive-path")
 
                 yield Label("📦 Archive After (days):")
-                yield Input(value=str(self._settings.archive_days), classes="archive-days")
+                yield Input(
+                    value=str(self._settings.archive_days),
+                    classes="archive-days",
+                )
 
                 yield Label("🛡️ Quarantine Path:")
-                yield Input(value=self._settings.quarantine_path, classes="quarantine-path")
+                yield Input(
+                    value=self._settings.quarantine_path,
+                    classes="quarantine-path",
+                )
 
                 yield Label('🏷️ Cluster Labels (JSON: {"cat:cid": "label"}):')
                 yield TextArea(
@@ -807,7 +942,10 @@ class SettingsScreen(ModalScreen[None]):
             except ValueError:
                 self._settings.archive_days = 90
 
-            self._settings.quarantine_path = self.query_one(".quarantine-path", Input).value
+            self._settings.quarantine_path = self.query_one(
+                ".quarantine-path",
+                Input,
+            ).value
 
             try:
                 self._settings.cluster_labels = json.loads(
@@ -822,12 +960,19 @@ class SettingsScreen(ModalScreen[None]):
 
 
 class HistoryScreen(ModalScreen[None]):
-    CSS = """
+    CSS = _MODAL_BASE_CSS + """
     HistoryScreen { align: center middle; }
     .modal-dialog { width: 96; height: 46; }
-    #history-table { height: 1fr; background: #1e1e2e; border: solid #313244; margin-bottom: 1; }
-    .modal-actions { grid-size: 3; grid-gutter: 0 1; height: auto; }
-    .modal-actions Button { width: 100%; }
+    #history-table {
+        height: 1fr;
+        background: #1e1e2e;
+        border: solid #313244;
+        margin-bottom: 1;
+    }
+    .modal-actions {
+        grid-size: 3;
+        grid-gutter: 0 1;
+    }
     """
 
     def __init__(self, history: HistoryManager) -> None:
@@ -841,6 +986,7 @@ class HistoryScreen(ModalScreen[None]):
             with Horizontal(classes="modal-header"):
                 yield Static("📜 History & Undo", classes="modal-title")
                 yield Button("✕", classes="modal-close")
+
             with Vertical(classes="modal-body"):
                 table = DataTable(id="history-table")
                 table.cursor_type = "row"
@@ -852,9 +998,11 @@ class HistoryScreen(ModalScreen[None]):
                 table.add_column("Status", key="status")
 
                 self._row_keys = []
+
                 for entry in self._history.get_undoable()[:50]:
                     t = entry["timestamp"][:16].replace("T", " ")
                     self._row_keys.append(entry["id"])
+
                     table.add_row(
                         "",
                         t,
@@ -893,8 +1041,12 @@ class HistoryScreen(ModalScreen[None]):
             return
 
         if "select-all-btn" in classes:
+            if not self._row_keys:
+                self.app.notify("No history rows available.", severity="warning")
+                return
+
             table = self.query_one("#history-table", DataTable)
-            all_selected = len(self._selected) == len(self._row_keys) and self._row_keys
+            all_selected = len(self._selected) == len(self._row_keys)
 
             if all_selected:
                 self._selected.clear()
@@ -921,7 +1073,7 @@ class HistoryScreen(ModalScreen[None]):
 
         elif "export-report-btn" in classes:
             dest = Path.home() / f"shelvr_report_{datetime.now():%Y%m%d_%H%M%S}.csv"
-            dest.write_text(self._history.to_report())
+            dest.write_text(self._history.to_report(), encoding="utf-8")
             self.app.notify(f"Report saved to {dest.name}", severity="information")
 
 
@@ -958,7 +1110,11 @@ class ShelvrApp(App[None]):
         background: #181825;
         padding: 1;
     }
-    #file-pane Label { color: #cdd6f4; text-style: bold; margin-bottom: 1; }
+    #file-pane Label {
+        color: #cdd6f4;
+        text-style: bold;
+        margin-bottom: 1;
+    }
     #filter-input { margin-bottom: 1; }
 
     DataTable {
@@ -972,8 +1128,13 @@ class ShelvrApp(App[None]):
         color: #cdd6f4;
         text-style: bold;
     }
-    DataTable > .datatable--cursor { background: #45475a; text-style: bold; }
-    DataTable > .datatable--hover { background: #313244; }
+    DataTable > .datatable--cursor {
+        background: #45475a;
+        text-style: bold;
+    }
+    DataTable > .datatable--hover {
+        background: #313244;
+    }
 
     /* Center pane */
     #inspector-pane {
@@ -984,20 +1145,42 @@ class ShelvrApp(App[None]):
         padding: 1;
         overflow-y: auto;
     }
-    #brand-label { color: #f9e2af; text-style: bold; text-align: left; padding: 0 1; }
-    #path-breadcrumbs { height: auto; margin-bottom: 1; }
-    #profile-badge { color: #a6e3a1; text-style: bold; margin: 0 1 1 1; }
+    #brand-label {
+        color: #f9e2af;
+        text-style: bold;
+        text-align: left;
+        padding: 0 1;
+    }
+    #path-breadcrumbs {
+        height: auto;
+        margin-bottom: 1;
+    }
+    #profile-badge {
+        color: #a6e3a1;
+        text-style: bold;
+        margin: 0 1 1 1;
+    }
     #profile-badge.chaotic { color: #f38ba8; }
     #profile-badge.mixed { color: #f9e2af; }
 
     /* Tabs */
     TabbedContent { height: 1fr; }
-    TabbedContent > .tabbed-content { background: #1e1e2e; border: solid #313244; }
+    TabbedContent > .tabbed-content {
+        background: #1e1e2e;
+        border: solid #313244;
+    }
     TabPane { padding: 0; }
     TabPane > .tab-pane-content { padding: 0 1; }
     Tabs { background: #181825; }
-    Tabs > .tabs--tab { background: #313244; color: #6c7086; }
-    Tabs > .tabs--tab-active { background: #1e1e2e; color: #cba6f7; text-style: bold; }
+    Tabs > .tabs--tab {
+        background: #313244;
+        color: #6c7086;
+    }
+    Tabs > .tabs--tab-active {
+        background: #1e1e2e;
+        color: #cba6f7;
+        text-style: bold;
+    }
 
     /* Right pane */
     #context-rail {
@@ -1007,7 +1190,11 @@ class ShelvrApp(App[None]):
         padding: 1;
         overflow-y: auto;
     }
-    #context-rail .rail-title { color: #cba6f7; text-style: bold; margin-bottom: 1; }
+    #context-rail .rail-title {
+        color: #cba6f7;
+        text-style: bold;
+        margin-bottom: 1;
+    }
 
     /* Quick Actions grid */
     #action-rail {
@@ -1031,9 +1218,18 @@ class ShelvrApp(App[None]):
         padding: 0 1;
         margin-bottom: 1;
     }
-    .suggestion-card-title { color: #f9e2af; text-style: bold; }
-    .suggestion-card-desc { color: #a6adc8; }
-    .suggestion-card-actions { height: auto; margin-top: 1; margin-bottom: 1; }
+    .suggestion-card-title {
+        color: #f9e2af;
+        text-style: bold;
+    }
+    .suggestion-card-desc {
+        color: #a6adc8;
+    }
+    .suggestion-card-actions {
+        height: auto;
+        margin-top: 1;
+        margin-bottom: 1;
+    }
     .suggestion-card-actions Button {
         width: auto;
         min-width: 10;
@@ -1055,37 +1251,29 @@ class ShelvrApp(App[None]):
     }
 
     /* Generic buttons */
-    Button { background: #89b4fa; color: #1e1e2e; text-style: bold; }
-    Button:hover { background: #74c7ec; }
-    .danger { background: #f38ba8; color: #1e1e2e; text-style: bold; }
-    .danger:hover { background: #eba0ac; }
-    .ml-btn { background: #cba6f7; color: #1e1e2e; text-style: bold; }
-    .ml-btn:hover { background: #b4befe; }
-    .success { background: #a6e3a1; color: #1e1e2e; text-style: bold; }
-
-    /* Modal chrome */
-    .modal-header {
-        height: 3;
-        background: #313244;
-        padding: 0 1;
-    }
-    .modal-title {
-        width: 1fr;
-        content-align: left middle;
-        color: #cdd6f4;
+    Button {
+        background: #89b4fa;
+        color: #1e1e2e;
         text-style: bold;
     }
-    .modal-close {
-        width: 3;
-        height: 3;
+    Button:hover { background: #74c7ec; }
+    .danger {
         background: #f38ba8;
         color: #1e1e2e;
         text-style: bold;
-        border: none;
-        padding: 0;
     }
-    .modal-close:hover { background: #eba0ac; }
-    .modal-body { padding: 1; }
+    .danger:hover { background: #eba0ac; }
+    .ml-btn {
+        background: #cba6f7;
+        color: #1e1e2e;
+        text-style: bold;
+    }
+    .ml-btn:hover { background: #b4befe; }
+    .success {
+        background: #a6e3a1;
+        color: #1e1e2e;
+        text-style: bold;
+    }
     """
 
     BINDINGS = [
@@ -1167,9 +1355,11 @@ class ShelvrApp(App[None]):
             with Vertical(id="file-pane"):
                 yield Label("📂 Files")
                 yield Input(placeholder="Filter files...", id="filter-input")
+
                 with Horizontal(id="recursive-row"):
                     yield Label("🔍 Deep Scan")
                     yield Switch(value=False, id="recursive-switch")
+
                 yield DataTable(id="file-table")
 
             with Vertical(id="inspector-pane"):
@@ -1182,7 +1372,10 @@ class ShelvrApp(App[None]):
 
                 with TabbedContent(id="inspector-tabs"):
                     with TabPane("📋 Overview"):
-                        yield Static("Select a file to inspect.", id="inspector-overview")
+                        yield Static(
+                            "Select a file to inspect.",
+                            id="inspector-overview",
+                        )
                     with TabPane("👁 Preview"):
                         yield Static("", id="inspector-preview")
                     with TabPane("🧠 ML Intelligence"):
@@ -1220,6 +1413,7 @@ class ShelvrApp(App[None]):
 
         self._update_breadcrumbs()
         self._update_action_rail()
+
         self.query_one("#suggestions-list", Vertical).mount(
             Static("Run a scan to see smart suggestions.")
         )
@@ -1238,13 +1432,19 @@ class ShelvrApp(App[None]):
             "scan_ml": lambda: self.run_scan(use_ml=True),
             "cancel_scan": self._cancel_scan,
             "show_anomalies": lambda: setattr(
-                self, "show_only_anomalies", not self.show_only_anomalies
+                self,
+                "show_only_anomalies",
+                not self.show_only_anomalies,
             ),
             "show_uncertain": lambda: setattr(
-                self, "show_only_uncertain", not self.show_only_uncertain
+                self,
+                "show_only_uncertain",
+                not self.show_only_uncertain,
             ),
             "toggle_recursive": lambda: setattr(
-                self, "recursive_scan", not self.recursive_scan
+                self,
+                "recursive_scan",
+                not self.recursive_scan,
             ),
             "toggle_cluster": self.action_toggle_cluster_view,
             "tools": self.action_tools,
@@ -1311,6 +1511,7 @@ class ShelvrApp(App[None]):
             return
 
         path = self._highlighted_path
+
         if path in self.marked_for_deletion:
             self.marked_for_deletion = [
                 p for p in self.marked_for_deletion if p != path
@@ -1336,6 +1537,7 @@ class ShelvrApp(App[None]):
     def open_browse_screen(self) -> None:
         def on_select(new_path: Path) -> None:
             new_path = new_path.expanduser().resolve()
+
             if new_path == self.config.target_path:
                 return
 
@@ -1374,15 +1576,21 @@ class ShelvrApp(App[None]):
             btn.path_index = i
 
             is_last = i == len(parts) - 1
+
             btn.styles.width = "auto"
             btn.styles.min_width = 3
             btn.styles.height = 3
             btn.styles.background = "transparent"
-            btn.styles.color = "#cba6f7" if is_last else "#89b4fa"
-            btn.styles.text_style = "bold" if is_last else ""
             btn.styles.border = "none"
             btn.styles.padding = (0, 1)
             btn.styles.margin = (0, 0, 0, 0)
+
+            # FIX: never assign empty string to text_style
+            if is_last:
+                btn.styles.color = "#cba6f7"
+                btn.styles.text_style = "bold"
+            else:
+                btn.styles.color = "#89b4fa"
 
             container.mount(btn)
 
@@ -1419,7 +1627,7 @@ class ShelvrApp(App[None]):
             rail.mount(Button("📦 Archive", classes="rail-btn rail-archive"))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        # Do not let the main screen react to modal buttons.
+        # Ignore button presses coming from modal screens.
         if isinstance(self.screen, ModalScreen):
             return
 
@@ -1499,6 +1707,7 @@ class ShelvrApp(App[None]):
     def _handle_tool_plan(self, plans: list[dict]) -> None:
         if not plans:
             return
+
         self.push_screen(
             DryRunScreen(plans),
             lambda confirmed: self._execute_plans(plans, confirmed),
@@ -1529,7 +1738,7 @@ class ShelvrApp(App[None]):
             success = 0
 
             for plan in plans:
-                if worker.is_cancelled:
+                if worker.is_cancelled or self._scan_cancel_event.is_set():
                     break
 
                 try:
@@ -1562,15 +1771,18 @@ class ShelvrApp(App[None]):
                         )
 
                     success += 1
+
                 except Exception as exc:
                     self.logger.warning("Plan failed: %s", exc)
 
-            self.call_from_thread(
-                lambda: (
-                    self.notify(f"✅ {success}/{len(plans)} done", title="Done"),
-                    self.run_scan(use_ml=False),
-                )
-            )
+            def _finish() -> None:
+                try:
+                    self.notify(f"✅ {success}/{len(plans)} done", title="Done")
+                    self.run_scan(use_ml=False)
+                except Exception:
+                    pass
+
+            self.call_from_thread(_finish)
 
         self.run_worker(do_work, name="execute_plans", thread=True)
 
@@ -1578,6 +1790,7 @@ class ShelvrApp(App[None]):
 
     def run_scan(self, use_ml: bool = False) -> Worker[None]:
         self.scan_result = None
+
         self._cluster_map = {}
         self._anomaly_paths = set()
         self._anomaly_scores = {}
@@ -1585,17 +1798,17 @@ class ShelvrApp(App[None]):
         self._cleanup_scores = {}
         self._anomaly_reasons = {}
         self._file_features = {}
+
         self._folder_entropy = 0.0
         self._folder_profile = ""
         self._drift_delta = None
         self._cluster_histogram = {}
 
         self._scan_cancel_event.clear()
-
         self.refresh_table()
 
         progress_row = self.query_one("#progress-row", Horizontal)
-        progress_row.styles.display = "flex"
+        progress_row.styles.display = "block"
 
         progress = self.query_one("#progress", ProgressBar)
         progress.update(total=100, progress=0)
@@ -1615,23 +1828,32 @@ class ShelvrApp(App[None]):
         def update_progress(val: float) -> None:
             if worker.is_cancelled or self._scan_cancel_event.is_set():
                 return
-            self.call_from_thread(
-                lambda v=val: self.query_one("#progress", ProgressBar).update(progress=v)
-            )
+
+            def _update() -> None:
+                try:
+                    self.query_one("#progress", ProgressBar).update(progress=val)
+                except Exception:
+                    pass
+
+            self.call_from_thread(_update)
 
         def set_status(msg: str) -> None:
-            self.call_from_thread(
-                lambda: self.query_one("#stats-content", Static).update(msg)
-            )
+            def _update() -> None:
+                try:
+                    self.query_one("#stats-content", Static).update(msg)
+                except Exception:
+                    pass
+
+            self.call_from_thread(_update)
 
         def hide_progress() -> None:
-            self.call_from_thread(
-                lambda: setattr(
-                    self.query_one("#progress-row", Horizontal).styles,
-                    "display",
-                    "none",
-                )
-            )
+            def _update() -> None:
+                try:
+                    self.query_one("#progress-row", Horizontal).styles.display = "none"
+                except Exception:
+                    pass
+
+            self.call_from_thread(_update)
 
         try:
             target = self.config.target_path
@@ -1642,14 +1864,20 @@ class ShelvrApp(App[None]):
 
             if not target.exists():
                 self.call_from_thread(
-                    lambda: self.notify(f"❌ Folder not found: {target}", severity="error")
+                    lambda: self.notify(
+                        f"❌ Folder not found: {target}",
+                        severity="error",
+                    )
                 )
                 set_status(f"❌ Folder not found: {target}")
                 return
 
             if not target.is_dir():
                 self.call_from_thread(
-                    lambda: self.notify(f"❌ Not a folder: {target}", severity="error")
+                    lambda: self.notify(
+                        f"❌ Not a folder: {target}",
+                        severity="error",
+                    )
                 )
                 set_status(f"❌ Not a folder: {target}")
                 return
@@ -1665,7 +1893,7 @@ class ShelvrApp(App[None]):
                 enable_hashing=self.config.enable_hashing,
             )
 
-            # Use pro scanner features if available, otherwise fall back safely.
+            # Use pro scanner options if available, otherwise fall back safely.
             try:
                 scanner = FileScanner(
                     **scanner_kwargs,
@@ -1715,6 +1943,7 @@ class ShelvrApp(App[None]):
 
             if result.files:
                 category_counts: dict[str, int] = Counter()
+
                 for f in result.files:
                     category_counts[f.category] = category_counts.get(f.category, 0) + 1
 
@@ -1739,7 +1968,10 @@ class ShelvrApp(App[None]):
                     cluster_histogram[cid] += 1
 
                     cat_ratio = category_counts.get(f.category, 0) / total
-                    conf = max(0.0, min(1.0, 1.0 - (score / 3.0) + (cat_ratio * 0.3)))
+                    conf = max(
+                        0.0,
+                        min(1.0, 1.0 - (score / 3.0) + (cat_ratio * 0.3)),
+                    )
                     confidence[f.path] = conf
 
                     age_days = (datetime.now() - f.modified).days
@@ -1758,6 +1990,7 @@ class ShelvrApp(App[None]):
                             reasons.append(
                                 f"Unusual depth ({len(p.parts)} vs avg {avg_depth:.0f})"
                             )
+
                         if len(f.name) > avg_name_len * 2:
                             reasons.append(
                                 f"Very long filename ({len(f.name)} chars)"
@@ -1777,7 +2010,10 @@ class ShelvrApp(App[None]):
 
                     anomaly_reasons[f.path] = reasons
 
-                    if score > 1.5 or (category_counts.get(f.category, 0) / total) < 0.05:
+                    if (
+                        score > 1.5
+                        or (category_counts.get(f.category, 0) / total) < 0.05
+                    ):
                         anomalies.add(f.path)
 
                 entropy = _entropy(cluster_histogram)
@@ -1793,7 +2029,17 @@ class ShelvrApp(App[None]):
                 if len(anomalies) / total > 0.15:
                     profile += " | High Anomaly Rate"
 
-                last_hist = self.history.get_last_histogram()
+                raw_hist = self.history.get_last_histogram()
+                last_hist: dict[int, int] | None = None
+
+                if raw_hist:
+                    last_hist = {}
+                    for k, v in raw_hist.items():
+                        try:
+                            last_hist[int(k)] = int(v)
+                        except Exception:
+                            pass
+
                 drift = None
 
                 if last_hist:
@@ -1814,6 +2060,7 @@ class ShelvrApp(App[None]):
                                 js_div += p_curr * math.log2(p_curr / m)
 
                     drift = js_div / 2
+
             else:
                 entropy = 0.0
                 profile = "Empty Folder"
@@ -1822,6 +2069,7 @@ class ShelvrApp(App[None]):
             def apply_result() -> None:
                 self.scan_result = result
                 self.marked_for_deletion = []
+
                 self._cluster_map = clusters
                 self._anomaly_paths = anomalies
                 self._anomaly_scores = anomaly_scores
@@ -1829,6 +2077,7 @@ class ShelvrApp(App[None]):
                 self._cleanup_scores = cleanup_scores
                 self._anomaly_reasons = anomaly_reasons
                 self._file_features = file_features
+
                 self._folder_profile = profile
                 self._drift_delta = drift
                 self._cluster_histogram = dict(cluster_histogram)
@@ -1848,7 +2097,7 @@ class ShelvrApp(App[None]):
             if isinstance(elapsed, (int, float)):
                 details.append(f"{elapsed:.1f}s")
 
-            status = ("🧠 ML scan complete" if use_ml else "✅ Standard scan complete")
+            status = "🧠 ML scan complete" if use_ml else "✅ Standard scan complete"
             set_status(f"{status} | " + " | ".join(details))
 
             self.call_from_thread(
@@ -1875,13 +2124,26 @@ class ShelvrApp(App[None]):
         except Exception as exc:
             self.logger.exception("Scan failed")
             set_status(f"❌ Scan failed: {exc}")
+
             self.call_from_thread(
-                lambda e=exc: self.notify(f"Scan failed: {e}", severity="error", timeout=8)
+                lambda e=exc: self.notify(
+                    f"Scan failed: {e}",
+                    severity="error",
+                    timeout=8,
+                )
             )
             self.call_from_thread(self.scroll_to_output)
+
         finally:
             hide_progress()
-            self.call_from_thread(lambda: setattr(self, "_scan_worker", None))
+
+            def _clear_worker() -> None:
+                try:
+                    self._scan_worker = None
+                except Exception:
+                    pass
+
+            self.call_from_thread(_clear_worker)
 
     # ── Watchers ──
 
@@ -1932,6 +2194,9 @@ class ShelvrApp(App[None]):
             self.recursive_scan = event.value
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        if event.data_table.id != "file-table":
+            return
+
         if self._sort_column == event.column_index:
             self._sort_reverse = not self._sort_reverse
         else:
@@ -1946,11 +2211,13 @@ class ShelvrApp(App[None]):
 
         if event.row_key is None:
             self._highlighted_path = None
+
             self.query_one("#inspector-overview", Static).update(
                 "Select a file to inspect."
             )
             self.query_one("#inspector-preview", Static).update("")
             self.query_one("#inspector-ml", Static).update("")
+
             self._update_action_rail()
             return
 
@@ -1965,6 +2232,7 @@ class ShelvrApp(App[None]):
             (f for f in self.scan_result.files if f.path == path_str),
             None,
         )
+
         if file_info is None:
             return
 
@@ -1978,6 +2246,7 @@ class ShelvrApp(App[None]):
             return
 
         path = str(event.row_key.value)
+
         if path in self.marked_for_deletion:
             self.marked_for_deletion = [
                 p for p in self.marked_for_deletion if p != path
@@ -1993,9 +2262,14 @@ class ShelvrApp(App[None]):
         try:
             p = Path(file_info.path)
             st = p.stat()
+
             size_bytes = f"{st.st_size:,}"
-            created = datetime.fromtimestamp(getattr(st, "st_birthtime", st.st_ctime))
+
+            created = datetime.fromtimestamp(
+                getattr(st, "st_birthtime", st.st_ctime)
+            )
             created_str = created.strftime("%Y-%m-%d %H:%M:%S")
+
             perms = oct(st.st_mode)[-3:]
         except Exception:
             pass
@@ -2029,6 +2303,7 @@ class ShelvrApp(App[None]):
         conf_bar = "█" * int(conf * 10) + "░" * (10 - int(conf * 10))
 
         flags = []
+
         if getattr(file_info, "is_hidden", False):
             flags.append("Hidden")
         if getattr(file_info, "is_system", False):
@@ -2055,11 +2330,15 @@ class ShelvrApp(App[None]):
         if file_info.hash:
             overview_lines.append(f"[b]Hash:[/b]        {file_info.hash}")
 
-        self.query_one("#inspector-overview", Static).update("\n".join(overview_lines))
+        self.query_one("#inspector-overview", Static).update(
+            "\n".join(overview_lines)
+        )
 
         preview_text = self._get_text_preview(file_info.path, max_lines=50)
+
         if preview_text:
             ext = file_info.extension.lower().lstrip(".")
+
             lang_map = {
                 "py": "python",
                 "js": "javascript",
@@ -2081,6 +2360,7 @@ class ShelvrApp(App[None]):
                 "cfg": "ini",
                 "log": "log",
             }
+
             lang = lang_map.get(ext, ext) if ext else "text"
 
             try:
@@ -2120,6 +2400,7 @@ class ShelvrApp(App[None]):
 
         if self._cluster_histogram and cluster_id >= 0:
             ml_lines.append("[b]Cluster Map[/b]")
+
             for cid in sorted(self._cluster_histogram.keys())[:5]:
                 marker = "✦" if cid == cluster_id else "·"
                 label = self.settings.get_cluster_label(file_info.category, cid)
@@ -2179,6 +2460,7 @@ class ShelvrApp(App[None]):
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
                 lines = []
+
                 for i, line in enumerate(f):
                     if i >= max_lines:
                         lines.append("...")
@@ -2191,6 +2473,7 @@ class ShelvrApp(App[None]):
                     lines.append(stripped)
 
                 return "\n".join(lines) if lines else None
+
         except Exception:
             return None
 
@@ -2203,6 +2486,7 @@ class ShelvrApp(App[None]):
             return
 
         related: list[tuple[str, float]] = []
+
         for path, feat in self._file_features.items():
             if path == self._highlighted_path:
                 continue
@@ -2256,6 +2540,7 @@ class ShelvrApp(App[None]):
                 3: lambda f: f.category.lower(),
                 4: lambda f: self._confidence_map.get(f.path, 0.0),
             }
+
             files = sorted(
                 files,
                 key=sort_keys.get(self._sort_column, lambda f: f.modified),
@@ -2308,6 +2593,7 @@ class ShelvrApp(App[None]):
         ]
 
         meta_bits = []
+
         elapsed = getattr(self.scan_result, "elapsed", None)
         skipped = getattr(self.scan_result, "skipped_files", 0)
         dirs = getattr(self.scan_result, "scanned_dirs", 0)
@@ -2338,6 +2624,7 @@ class ShelvrApp(App[None]):
 
         badge = self.query_one("#profile-badge", Static)
         badge.remove_class("chaotic", "mixed")
+
         if profile_cls:
             badge.add_class(profile_cls)
 
@@ -2349,10 +2636,17 @@ class ShelvrApp(App[None]):
                 if self._drift_delta > 0.02
                 else "↓"
             )
-            lines.append(f"📈 Drift: {arrow} {self._drift_delta:.2f} vs last scan")
+            lines.append(
+                f"📈 Drift: {arrow} {self._drift_delta:.2f} vs last scan"
+            )
 
         lines.append("📂 Top Categories:")
-        for cat, count in sorted(categories.items(), key=lambda x: x[1], reverse=True)[:6]:
+
+        for cat, count in sorted(
+            categories.items(),
+            key=lambda x: x[1],
+            reverse=True,
+        )[:6]:
             bar_len = int((count / total_files) * 10)
             bar = "█" * bar_len + "░" * (10 - bar_len)
             lines.append(f"  {bar} {format_category(cat)}: {count}")
@@ -2397,6 +2691,7 @@ class ShelvrApp(App[None]):
             )
 
         categories = {f.category for f in files}
+
         if len(categories) >= 4 and len(files) > 20:
             cards.append(
                 (
@@ -2414,18 +2709,21 @@ class ShelvrApp(App[None]):
             cards.append(
                 (
                     "📦 Archive Opportunity",
-                    f"{len(old)} files older than 90 days ({format_size(sum(f.size_mb for f in old))}).",
+                    f"{len(old)} files older than 90 days "
+                    f"({format_size(sum(f.size_mb for f in old))}).",
                     "suggest-archive",
                     "Preview Archive",
                 )
             )
 
         hashes: dict[str, int] = {}
+
         for f in files:
             if f.hash:
                 hashes[f.hash] = hashes.get(f.hash, 0) + 1
 
         dupes = sum(1 for c in hashes.values() if c > 1)
+
         if dupes:
             cards.append(
                 (
@@ -2472,7 +2770,11 @@ class ShelvrApp(App[None]):
                 Static(title, classes="suggestion-card-title"),
                 Static(desc, classes="suggestion-card-desc"),
                 Horizontal(
-                    Button(btn_text, classes=f"suggest-btn {btn_class}", variant="primary"),
+                    Button(
+                        btn_text,
+                        classes=f"suggest-btn {btn_class}",
+                        variant="primary",
+                    ),
                     classes="suggestion-card-actions",
                 ),
                 classes="suggestion-card",
@@ -2488,6 +2790,7 @@ class ShelvrApp(App[None]):
 
         cutoff = datetime.now() - timedelta(days=self.settings.archive_days)
         plans = []
+
         archive_root = Path(self.settings.archive_path).expanduser()
 
         for f in self.scan_result.files:
@@ -2586,8 +2889,10 @@ class ShelvrApp(App[None]):
                 try:
                     dest = self._unique_dest(dest)
                     shutil.move(str(src), str(dest))
+
                     self.history.add("rename", [str(src)], [str(dest)])
                     self.notify(f"Renamed to {dest.name}", title="Done")
+
                     self.run_scan(use_ml=False)
                 except Exception as exc:
                     self.notify(f"Rename failed: {exc}", severity="error")
@@ -2634,6 +2939,7 @@ class ShelvrApp(App[None]):
             (f for f in self.scan_result.files if f.path == self._highlighted_path),
             None,
         )
+
         if not file_info:
             return
 
@@ -2645,16 +2951,22 @@ class ShelvrApp(App[None]):
             src = Path(self._highlighted_path)
 
             if src.resolve().parent == dest_dir.resolve():
-                self.notify("File is already in the correct category folder.", severity="information")
+                self.notify(
+                    "File is already in the correct category folder.",
+                    severity="information",
+                )
                 return
 
             dest = self._unique_dest(dest)
             dest.parent.mkdir(parents=True, exist_ok=True)
 
             shutil.move(self._highlighted_path, dest)
+
             self.history.add("move", [self._highlighted_path], [str(dest)])
             self.notify(f"Moved to {cat_name}/", title="Done")
+
             self.run_scan(use_ml=False)
+
         except Exception as exc:
             self.notify(f"Move failed: {exc}", severity="error")
 
@@ -2743,6 +3055,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.download_models:
         logger.info("Downloading ML models...")
+
         downloader = ModelDownloader(
             base_url=config.github_release_url,
             models_dir=config.models_dir,
