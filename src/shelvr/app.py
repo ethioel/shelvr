@@ -267,6 +267,12 @@ class AppSettings:
 # ────────────────────────────────
 
 _MODAL_BASE_CSS = """
+.modal-dialog {
+    border: thick #313244;
+    background: #1e1e2e;
+    padding: 0;
+    overflow-y: auto;
+}
 .modal-header {
     height: 3;
     background: #313244;
@@ -280,15 +286,23 @@ _MODAL_BASE_CSS = """
 }
 .modal-close {
     width: 3;
+    min-width: 3;
+    max-width: 3;
     height: 3;
+    padding: 0;
+    margin: 0;
+    border: none;
     background: #f38ba8;
     color: #1e1e2e;
     text-style: bold;
-    border: none;
-    padding: 0;
 }
 .modal-close:hover {
     background: #eba0ac;
+    border: none;
+}
+.modal-close:focus {
+    background: #eba0ac;
+    border: none;
 }
 .modal-body {
     padding: 1;
@@ -354,11 +368,8 @@ class ConfirmDeleteScreen(ModalScreen[bool]):
 class BrowseScreen(ModalScreen[Path]):
     CSS = _MODAL_BASE_CSS + """
     BrowseScreen { align: center middle; }
-    .modal-dialog { width: 78; height: 38; }
+    .modal-dialog { width: 80; height: 40; }
     .current-path {
-        color: #a6adc8;
-        text-style: italic;
-        text-align: center;
         margin-bottom: 1;
     }
     DirectoryTree {
@@ -371,7 +382,16 @@ class BrowseScreen(ModalScreen[Path]):
 
     def __init__(self, start_path: Path) -> None:
         super().__init__()
-        self.start_path = start_path.expanduser().resolve()
+
+        start_path = start_path.expanduser()
+
+        if start_path.is_file():
+            start_path = start_path.parent
+
+        if not start_path.exists() or not start_path.is_dir():
+            start_path = Path.home()
+
+        self.start_path = start_path.resolve()
         self._selected_path = self.start_path
 
     def compose(self) -> ComposeResult:
@@ -381,7 +401,11 @@ class BrowseScreen(ModalScreen[Path]):
                 yield Button("✕", classes="modal-close")
 
             with Vertical(classes="modal-body"):
-                yield Static(str(self.start_path), classes="current-path")
+                yield Input(
+                    value=str(self.start_path),
+                    placeholder="Enter folder path...",
+                    classes="current-path",
+                )
                 yield DirectoryTree(self.start_path)
 
                 with Grid(classes="modal-actions"):
@@ -392,20 +416,43 @@ class BrowseScreen(ModalScreen[Path]):
                     )
 
     def on_mount(self) -> None:
-        self.query_one(DirectoryTree).focus()
+        try:
+            self.query_one(DirectoryTree).focus()
+        except Exception:
+            pass
 
     def on_directory_tree_directory_selected(
         self,
         event: DirectoryTree.DirectorySelected,
     ) -> None:
         self._selected_path = event.path
-        self.query_one(".current-path", Static).update(str(event.path))
+        try:
+            self.query_one(".current-path", Input).value = str(event.path)
+        except Exception:
+            pass
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        candidate = Path(event.value).expanduser()
+        if candidate.exists() and candidate.is_dir():
+            self._selected_path = candidate.resolve()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if "modal-close" in event.button.classes:
             self.dismiss(self.start_path)
-        elif "confirm-browse" in event.button.classes:
-            self.dismiss(self._selected_path)
+            return
+
+        if "confirm-browse" in event.button.classes:
+            try:
+                candidate = Path(
+                    self.query_one(".current-path", Input).value
+                ).expanduser()
+            except Exception:
+                candidate = self._selected_path
+
+            if candidate.exists() and candidate.is_dir():
+                self.dismiss(candidate.resolve())
+            else:
+                self.dismiss(self._selected_path)
 
 
 class DryRunScreen(ModalScreen[bool]):
@@ -441,15 +488,26 @@ class DryRunScreen(ModalScreen[bool]):
 
                 for p in self.plans[:100]:
                     src = Path(p.get("source", "")).name
-                    dest = Path(p.get("dest", "")).name
+                    dest_path = Path(p.get("dest", ""))
+
+                    dest_dir = (
+                        p.get("dest_dir")
+                        or dest_path.parent.name
+                        or str(dest_path.parent)
+                    )
+
                     exists = " ✅" if p.get("dest_exists") else ""
 
                     if p.get("action") == "move":
-                        lines.append(f"[dry-move]📁 MOVE[/] {src} → {dest}{exists}")
+                        lines.append(
+                            f"[dry-move]📁 MOVE[/] {src} → 📂 {dest_dir}/{exists}"
+                        )
                     elif p.get("action") == "delete":
                         lines.append(f"[dry-delete]🗑️ DELETE[/] {src}")
                     elif p.get("action") == "archive":
-                        lines.append(f"[dry-archive]📦 ARCHIVE[/] {src} → {dest}{exists}")
+                        lines.append(
+                            f"[dry-archive]📦 ARCHIVE[/] {src} → 📂 {dest_dir}/{exists}"
+                        )
 
                 if len(self.plans) > 100:
                     lines.append(f"\n... and {len(self.plans) - 100} more")
@@ -751,6 +809,7 @@ class ToolsScreen(ModalScreen[list[dict]]):
                         "action": "move",
                         "source": f.path,
                         "dest": str(dest),
+                        "dest_dir": cat_dir.name,
                         "dest_exists": cat_dir.exists(),
                     }
                 )
@@ -831,6 +890,7 @@ class ToolsScreen(ModalScreen[list[dict]]):
                             "action": "archive",
                             "source": f.path,
                             "dest": str(cat_dir / f.name),
+                            "dest_dir": cat_dir.name,
                             "dest_exists": cat_dir.exists(),
                         }
                     )
@@ -1059,7 +1119,10 @@ class HistoryScreen(ModalScreen[None]):
 
         elif "undo-btn" in classes:
             if not self._selected:
-                self.app.notify("Select at least one history row first.", severity="warning")
+                self.app.notify(
+                    "Select at least one history row first.",
+                    severity="warning",
+                )
                 return
 
             for entry_id in self._selected:
@@ -1093,10 +1156,8 @@ class ShelvrApp(App[None]):
         border-bottom: solid #313244;
     }
     #toolbar Button {
-        width: auto;
         min-width: 12;
-        margin: 0 1 0 0;
-        height: 3;
+        margin-right: 1;
     }
 
     /* Bento grid */
@@ -1205,10 +1266,8 @@ class ShelvrApp(App[None]):
     }
     #action-rail Button {
         width: 100%;
+        min-width: 8;
         margin-bottom: 0;
-        height: 3;
-        color: #1e1e2e;
-        text-style: bold;
     }
 
     /* Suggestions */
@@ -1231,10 +1290,8 @@ class ShelvrApp(App[None]):
         margin-bottom: 1;
     }
     .suggestion-card-actions Button {
-        width: auto;
-        min-width: 10;
-        height: 3;
-        margin: 0 1 0 0;
+        min-width: 12;
+        margin-right: 1;
     }
 
     /* Progress row */
@@ -1243,32 +1300,76 @@ class ShelvrApp(App[None]):
         margin-top: 1;
         display: none;
     }
-    #progress { width: 1fr; }
+    #progress {
+        width: 1fr;
+        height: 1;
+        margin-top: 1;
+    }
     #cancel-scan-btn {
-        width: 3;
-        height: 3;
         margin-left: 1;
     }
 
-    /* Generic buttons */
+    /* Standard professional button style */
     Button {
+        height: 3;
+        min-width: 10;
+        padding: 0 1;
+        margin: 0;
+        border: none;
         background: #89b4fa;
         color: #1e1e2e;
         text-style: bold;
     }
-    Button:hover { background: #74c7ec; }
+    Button:hover {
+        background: #74c7ec;
+        border: none;
+    }
+    Button:focus {
+        background: #74c7ec;
+        border: none;
+    }
+
+    /* Small square destructive/close buttons */
+    .modal-close,
+    #cancel-scan-btn {
+        width: 3;
+        min-width: 3;
+        max-width: 3;
+        height: 3;
+        padding: 0;
+        margin: 0;
+        border: none;
+        background: #f38ba8;
+        color: #1e1e2e;
+        text-style: bold;
+    }
+    .modal-close:hover,
+    #cancel-scan-btn:hover {
+        background: #eba0ac;
+        border: none;
+    }
+    .modal-close:focus,
+    #cancel-scan-btn:focus {
+        background: #eba0ac;
+        border: none;
+    }
+
     .danger {
         background: #f38ba8;
         color: #1e1e2e;
         text-style: bold;
     }
-    .danger:hover { background: #eba0ac; }
+    .danger:hover {
+        background: #eba0ac;
+    }
     .ml-btn {
         background: #cba6f7;
         color: #1e1e2e;
         text-style: bold;
     }
-    .ml-btn:hover { background: #b4befe; }
+    .ml-btn:hover {
+        background: #b4befe;
+    }
     .success {
         background: #a6e3a1;
         color: #1e1e2e;
@@ -1279,6 +1380,7 @@ class ShelvrApp(App[None]):
     BINDINGS = [
         ("q", "quit", "Quit"),
         ("ctrl+k", "command_palette", "Command"),
+        ("ctrl+x", "cancel_scan", "Cancel Scan"),
         ("r", "scan", "Rescan"),
         ("R", "scan_ml", "ML Scan"),
         ("f", "focus_filter", "Filter"),
@@ -1430,7 +1532,7 @@ class ShelvrApp(App[None]):
         dispatch = {
             "scan": lambda: self.run_scan(use_ml=False),
             "scan_ml": lambda: self.run_scan(use_ml=True),
-            "cancel_scan": self._cancel_scan,
+            "cancel_scan": self.action_cancel_scan,
             "show_anomalies": lambda: setattr(
                 self,
                 "show_only_anomalies",
@@ -1465,6 +1567,9 @@ class ShelvrApp(App[None]):
 
     def action_scan_ml(self) -> None:
         self.run_scan(use_ml=True)
+
+    def action_cancel_scan(self) -> None:
+        self._cancel_scan()
 
     def action_focus_filter(self) -> None:
         self.query_one("#filter-input", Input).focus()
@@ -1534,7 +1639,15 @@ class ShelvrApp(App[None]):
         except Exception:
             pass
 
-    def open_browse_screen(self) -> None:
+    def open_browse_screen(self, start_path: Path | None = None) -> None:
+        initial = Path(start_path or self.config.target_path).expanduser()
+
+        if initial.is_file():
+            initial = initial.parent
+
+        if not initial.exists() or not initial.is_dir():
+            initial = Path.home()
+
         def on_select(new_path: Path) -> None:
             new_path = new_path.expanduser().resolve()
 
@@ -1550,7 +1663,7 @@ class ShelvrApp(App[None]):
             self.notify(f"Target: {new_path.name}", title="Folder Changed")
             self.run_scan(use_ml=False)
 
-        self.push_screen(BrowseScreen(self.config.target_path), on_select)
+        self.push_screen(BrowseScreen(initial), on_select)
 
     def _cancel_scan(self) -> None:
         self._scan_cancel_event.set()
@@ -1585,7 +1698,6 @@ class ShelvrApp(App[None]):
             btn.styles.padding = (0, 1)
             btn.styles.margin = (0, 0, 0, 0)
 
-            # FIX: never assign empty string to text_style
             if is_last:
                 btn.styles.color = "#cba6f7"
                 btn.styles.text_style = "bold"
@@ -1635,18 +1747,16 @@ class ShelvrApp(App[None]):
 
         if "breadcrumb-btn" in classes:
             idx = getattr(event.button, "path_index", None)
+
             if idx is not None:
                 parts = list(self.config.target_path.parts)
-                new_path = Path(*parts[: idx + 1])
+                path = Path(*parts[: idx + 1])
 
-                if not new_path.exists():
+                if path.exists():
+                    self.open_browse_screen(path)
+                else:
                     self.notify("Path no longer exists.", severity="error")
-                    return
 
-                object.__setattr__(self.config, "target_path", new_path)
-                self._update_breadcrumbs()
-                self.notify(f"Navigated to: {new_path.name}", title="Browse")
-                self.run_scan(use_ml=False)
             return
 
         btn = event.button.id
@@ -1789,6 +1899,13 @@ class ShelvrApp(App[None]):
     # ── Scanning ──
 
     def run_scan(self, use_ml: bool = False) -> Worker[None]:
+        if self._scan_worker:
+            self._scan_cancel_event.set()
+            try:
+                self._scan_worker.cancel()
+            except Exception:
+                pass
+
         self.scan_result = None
 
         self._cluster_map = {}
@@ -1863,22 +1980,24 @@ class ShelvrApp(App[None]):
                 return
 
             if not target.exists():
-                self.call_from_thread(
-                    lambda: self.notify(
-                        f"❌ Folder not found: {target}",
-                        severity="error",
-                    )
-                )
+                def _notify_missing() -> None:
+                    try:
+                        self.notify(f"❌ Folder not found: {target}", severity="error")
+                    except Exception:
+                        pass
+
+                self.call_from_thread(_notify_missing)
                 set_status(f"❌ Folder not found: {target}")
                 return
 
             if not target.is_dir():
-                self.call_from_thread(
-                    lambda: self.notify(
-                        f"❌ Not a folder: {target}",
-                        severity="error",
-                    )
-                )
+                def _notify_not_dir() -> None:
+                    try:
+                        self.notify(f"❌ Not a folder: {target}", severity="error")
+                    except Exception:
+                        pass
+
+                self.call_from_thread(_notify_not_dir)
                 set_status(f"❌ Not a folder: {target}")
                 return
 
@@ -1923,6 +2042,10 @@ class ShelvrApp(App[None]):
                     result = scanner.scan(**scan_kwargs)
                 else:
                     raise
+
+            if result is None:
+                set_status("❌ Scan failed: scanner returned no result.")
+                return
 
             if (
                 worker.is_cancelled
@@ -2098,16 +2221,20 @@ class ShelvrApp(App[None]):
                 details.append(f"{elapsed:.1f}s")
 
             status = "🧠 ML scan complete" if use_ml else "✅ Standard scan complete"
-            set_status(f"{status} | " + " | ".join(details))
 
-            self.call_from_thread(
-                lambda msg=status: self.notify(
-                    msg,
-                    title="Scan Complete",
-                    severity="information",
-                    timeout=3,
-                )
-            )
+            def _notify_status(msg=status) -> None:
+                try:
+                    self.notify(
+                        f"{msg} | " + " | ".join(details),
+                        title="Scan Complete",
+                        severity="information",
+                        timeout=3,
+                    )
+                except Exception:
+                    pass
+
+            set_status(f"{status} | " + " | ".join(details))
+            self.call_from_thread(_notify_status)
 
             self.history.add(
                 "scan",
@@ -2125,13 +2252,13 @@ class ShelvrApp(App[None]):
             self.logger.exception("Scan failed")
             set_status(f"❌ Scan failed: {exc}")
 
-            self.call_from_thread(
-                lambda e=exc: self.notify(
-                    f"Scan failed: {e}",
-                    severity="error",
-                    timeout=8,
-                )
-            )
+            def _notify_error(e=exc) -> None:
+                try:
+                    self.notify(f"Scan failed: {e}", severity="error", timeout=8)
+                except Exception:
+                    pass
+
+            self.call_from_thread(_notify_error)
             self.call_from_thread(self.scroll_to_output)
 
         finally:
@@ -2801,6 +2928,7 @@ class ShelvrApp(App[None]):
                         "action": "archive",
                         "source": f.path,
                         "dest": str(cat_dir / f.name),
+                        "dest_dir": cat_dir.name,
                         "dest_exists": cat_dir.exists(),
                     }
                 )
@@ -2856,6 +2984,7 @@ class ShelvrApp(App[None]):
                     "action": "move",
                     "source": path,
                     "dest": str(quarantine / Path(path).name),
+                    "dest_dir": quarantine.name,
                     "dest_exists": quarantine.exists(),
                 }
             )
