@@ -200,18 +200,18 @@ class ConfirmDeleteScreen(ModalScreen[bool]):
         with Container(classes="modal-dialog"):
             with Horizontal(classes="modal-header"):
                 yield Static("Confirm Delete", classes="modal-title")
-                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+                yield Button("✕", classes="modal-close-btn modal-cancel")
             with Vertical(classes="modal-body"):
                 yield Static(f"Delete {self.count} files ({format_size(self.total_size)})?\nMode: {mode}", id="question")
                 with Grid(id="dialog-btn-row"):
-                    yield Button("Cancel", variant="primary", id="cancel")
-                    yield Button("Delete", variant="error", id="delete")
+                    yield Button("Cancel", variant="primary", classes="modal-cancel")
+                    yield Button("Delete", variant="error", classes="modal-confirm")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "modal-close-btn":
-            self.dismiss(False)
+        if "modal-confirm" in event.button.classes:
+            self.dismiss(True)
         else:
-            self.dismiss(event.button.id == "delete")
+            self.dismiss(False)
 
 class BrowseScreen(ModalScreen[Path]):
     CSS = """
@@ -219,7 +219,7 @@ class BrowseScreen(ModalScreen[Path]):
     .modal-dialog { width: 70; height: 35; }
     #current-path { color: #a6adc8; text-style: italic; text-align: center; margin-bottom: 1; }
     DirectoryTree { height: 1fr; background: #1e1e2e; border: solid #313244; margin-bottom: 1; }
-    #browser-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; }
+    #browser-btn-row { grid-size: 1; height: auto; }
     #browser-btn-row Button { width: 100%; }
     """
     def __init__(self, start_path: Path) -> None:
@@ -231,13 +231,12 @@ class BrowseScreen(ModalScreen[Path]):
         with Container(classes="modal-dialog"):
             with Horizontal(classes="modal-header"):
                 yield Static("📂 Select Folder to Scan", classes="modal-title")
-                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+                yield Button("✕", classes="modal-close-btn modal-cancel")
             with Vertical(classes="modal-body"):
                 yield Static(str(self.start_path), id="current-path")
                 yield DirectoryTree(self.start_path)
                 with Grid(id="browser-btn-row"):
-                    yield Button("Cancel", variant="primary", id="browser-cancel")
-                    yield Button("✅ Select Folder", variant="success", id="browser-select")
+                    yield Button("✅ Select Folder", variant="success", classes="modal-confirm")
 
     def on_mount(self) -> None:
         self.query_one(DirectoryTree).focus()
@@ -247,10 +246,10 @@ class BrowseScreen(ModalScreen[Path]):
         self.query_one("#current-path", Static).update(str(event.path))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "modal-close-btn":
-            self.dismiss(self.start_path)
+        if "modal-confirm" in event.button.classes:
+            self.dismiss(self._selected_path)
         else:
-            self.dismiss(self._selected_path if event.button.id == "browser-select" else self.start_path)
+            self.dismiss(self.start_path)
 
 class DryRunScreen(ModalScreen[bool]):
     CSS = """
@@ -269,7 +268,7 @@ class DryRunScreen(ModalScreen[bool]):
         with Container(classes="modal-dialog"):
             with Horizontal(classes="modal-header"):
                 yield Static(self.title, classes="modal-title")
-                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+                yield Button("✕", classes="modal-close-btn modal-cancel")
             with Vertical(classes="modal-body"):
                 lines = []
                 for p in self.plans[:100]:
@@ -281,14 +280,14 @@ class DryRunScreen(ModalScreen[bool]):
                 if len(self.plans) > 100: lines.append(f"\n... and {len(self.plans) - 100} more")
                 yield Static("\n".join(lines) if lines else "No actions planned.", id="dry-list")
                 with Grid(id="dry-btn-row"):
-                    yield Button("❌ Cancel", variant="primary", id="dry-cancel")
-                    yield Button("✅ Execute", variant="success", id="dry-execute")
+                    yield Button("❌ Cancel", variant="primary", classes="modal-cancel")
+                    yield Button("✅ Execute", variant="success", classes="modal-confirm")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "modal-close-btn":
-            self.dismiss(False)
+        if "modal-confirm" in event.button.classes:
+            self.dismiss(True)
         else:
-            self.dismiss(event.button.id == "dry-execute")
+            self.dismiss(False)
 
 class RenameScreen(ModalScreen[str | None]):
     CSS = """
@@ -306,17 +305,15 @@ class RenameScreen(ModalScreen[str | None]):
         with Container(classes="modal-dialog"):
             with Horizontal(classes="modal-header"):
                 yield Static("✏️ Rename File", classes="modal-title")
-                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+                yield Button("✕", classes="modal-close-btn modal-cancel")
             with Vertical(classes="modal-body"):
                 yield Input(value=self.current_name, id="ren-input")
                 with Grid(id="ren-btn-row"):
-                    yield Button("Cancel", variant="primary", id="ren-cancel")
-                    yield Button("Rename", variant="success", id="ren-confirm")
+                    yield Button("Cancel", variant="primary", classes="modal-cancel")
+                    yield Button("Rename", variant="success", classes="modal-confirm")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "modal-close-btn":
-            self.dismiss(None)
-        elif event.button.id == "ren-confirm":
+        if "modal-confirm" in event.button.classes:
             self.dismiss(self.query_one("#ren-input", Input).value)
         else:
             self.dismiss(None)
@@ -326,7 +323,6 @@ class RelatedFilesScreen(ModalScreen[None]):
     RelatedFilesScreen { align: center middle; }
     .modal-dialog { width: 80; height: 40; }
     #rel-list { height: 1fr; background: #1e1e2e; border: solid #313244; padding: 0 1; overflow-y: auto; margin-bottom: 1; }
-    #rel-close { width: 100%; }
     .rel-high { color: #a6e3a1; } .rel-mid { color: #f9e2af; } .rel-low { color: #fab387; }
     """
     def __init__(self, target_path: str, related: list[tuple[str, float]]) -> None:
@@ -338,7 +334,7 @@ class RelatedFilesScreen(ModalScreen[None]):
         with Container(classes="modal-dialog"):
             with Horizontal(classes="modal-header"):
                 yield Static(f"🔍 Related to: {Path(self.target_path).name}", classes="modal-title")
-                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+                yield Button("✕", classes="modal-close-btn modal-cancel")
             with Vertical(classes="modal-body"):
                 lines = []
                 for path, sim in self.related[:20]:
@@ -347,7 +343,6 @@ class RelatedFilesScreen(ModalScreen[None]):
                     bar = "█" * (pct // 10) + "░" * (10 - pct // 10)
                     lines.append(f"[{cls}]{bar} {pct}%  {Path(path).name}[/]")
                 yield Static("\n".join(lines) if lines else "No related files found.", id="rel-list")
-                yield Button("Close", id="rel-close")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(None)
@@ -379,7 +374,7 @@ class CommandPaletteScreen(ModalScreen[str | None]):
         with Container(classes="modal-dialog"):
             with Horizontal(classes="modal-header"):
                 yield Static("⌘ Command Palette", classes="modal-title")
-                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+                yield Button("✕", classes="modal-close-btn modal-cancel")
             with Vertical(classes="modal-body"):
                 yield Input(placeholder="Type a command...", id="cp-input")
                 yield Static("\n".join(f"  {icon}  {name}" for _, icon, name in self.COMMANDS), id="cp-list")
@@ -401,8 +396,7 @@ class CommandPaletteScreen(ModalScreen[str | None]):
         self.dismiss(None)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "modal-close-btn":
-            self.dismiss(None)
+        self.dismiss(None)
 
     def on_key(self, event) -> None:
         if event.key == "escape":
@@ -415,7 +409,6 @@ class ToolsScreen(ModalScreen[list[dict]]):
     Collapsible { margin-bottom: 1; }
     Collapsible > .collapsible--content { background: #1e1e2e; padding: 1; }
     .tool-input { margin-bottom: 1; }
-    #tools-close { width: 100%; margin-top: 1; }
     """
     def __init__(self, scan_result: ScanResult | None, settings: AppSettings, target_path: Path,
                  cluster_map: dict[str, int], anomaly_paths: set[str],
@@ -431,47 +424,43 @@ class ToolsScreen(ModalScreen[list[dict]]):
         with Container(classes="modal-dialog"):
             with Horizontal(classes="modal-header"):
                 yield Static("🔧 Advanced Tools", classes="modal-title")
-                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+                yield Button("✕", classes="modal-close-btn modal-cancel")
             with Vertical(classes="modal-body"):
                 with Collapsible(title="📁 Smart Folder Mapping", collapsed=False):
                     yield Static("Move files into category subfolders.")
-                    yield Input(value=str(self._target_path), id="smart-move-input", classes="tool-input")
-                    yield Button("Preview Move Plan", id="preview-move-btn")
+                    yield Input(value=str(self._target_path), classes="tool-input smart-move-input")
+                    yield Button("Preview Move Plan", classes="preview-move-btn")
                 with Collapsible(title="🔄 Duplicate Sweeper (Hash)", collapsed=True):
                     yield Static("Find and remove exact duplicates (keeps newest).")
-                    yield Button("Preview Duplicates", id="preview-dupes-btn")
+                    yield Button("Preview Duplicates", classes="preview-dupes-btn")
                 with Collapsible(title="🔍 ML Similarity Sweeper", collapsed=True):
                     yield Static("Find similar files using ML feature vectors (catches renamed copies).")
-                    yield Input(value="0.85", id="sim-threshold-input", classes="tool-input")
-                    yield Button("Preview Similar Files", id="preview-sim-btn")
+                    yield Input(value="0.85", classes="tool-input sim-threshold-input")
+                    yield Button("Preview Similar Files", classes="preview-sim-btn")
                 with Collapsible(title="📦 Smart Archiving", collapsed=True):
                     yield Static(f"Move files older than {self._settings.archive_days} days to archive.")
-                    yield Input(value=self._settings.archive_path, id="archive-path-input", classes="tool-input")
-                    yield Button("Preview Archive Plan", id="preview-archive-btn")
+                    yield Input(value=self._settings.archive_path, classes="tool-input archive-path-input")
+                    yield Button("Preview Archive Plan", classes="preview-archive-btn")
                 with Collapsible(title="🧹 Smart Cleanup", collapsed=True):
                     yield Static("Auto-mark safest files for cleanup based on ML score.")
-                    yield Input(value="10", id="cleanup-count-input", classes="tool-input")
-                    yield Button("Preview Cleanup Plan", id="preview-cleanup-btn")
-                yield Button("Close", id="tools-close")
+                    yield Input(value="10", classes="tool-input cleanup-count-input")
+                    yield Button("Preview Cleanup Plan", classes="preview-cleanup-btn")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        btn = event.button.id
-        if btn == "modal-close-btn":
-            self.dismiss([])
-            return
-        if btn == "tools-close":
+        classes = event.button.classes
+        if "modal-cancel" in classes:
             self.dismiss([])
             return
         if not self._scan:
             self.app.notify("No scan data. Run a scan first.", severity="warning")
             return
         plans: list[dict] = []
-        if btn == "preview-move-btn":
-            base = Path(self.query_one("#smart-move-input", Input).value.strip() or self._target_path)
+        if "preview-move-btn" in classes:
+            base = Path(self.query_one(".smart-move-input", Input).value.strip() or self._target_path)
             for f in self._scan.files:
                 if self._settings.is_ignored(f.path): continue
                 plans.append({"action": "move", "source": f.path, "dest": str(base / f.category / f.name)})
-        elif btn == "preview-dupes-btn":
+        elif "preview-dupes-btn" in classes:
             hash_map: dict[str, list[FileInfo]] = {}
             for f in self._scan.files:
                 h = f.hash
@@ -484,9 +473,9 @@ class ToolsScreen(ModalScreen[list[dict]]):
                 if len(group) > 1:
                     for old in sorted(group, key=lambda x: x.modified)[:-1]:
                         plans.append({"action": "delete", "source": old.path})
-        elif btn == "preview-sim-btn":
+        elif "preview-sim-btn" in classes:
             try:
-                threshold = float(self.query_one("#sim-threshold-input", Input).value or 0.85)
+                threshold = float(self.query_one(".sim-threshold-input", Input).value or 0.85)
             except ValueError:
                 threshold = 0.85
             seen = set()
@@ -503,15 +492,15 @@ class ToolsScreen(ModalScreen[list[dict]]):
                         plans.append({"action": "delete", "source": b.path, "metadata": {"reason": f"ML similar to {Path(a.path).name}"}})
                         seen.add(b.path)
                         break
-        elif btn == "preview-archive-btn":
-            archive_root = Path(self.query_one("#archive-path-input", Input).value)
+        elif "preview-archive-btn" in classes:
+            archive_root = Path(self.query_one(".archive-path-input", Input).value)
             cutoff = datetime.now() - timedelta(days=self._settings.archive_days)
             for f in self._scan.files:
                 if f.modified < cutoff and not self._settings.is_ignored(f.path):
                     plans.append({"action": "archive", "source": f.path, "dest": str(archive_root / f.category / f.name)})
-        elif btn == "preview-cleanup-btn":
+        elif "preview-cleanup-btn" in classes:
             try:
-                top_n = int(self.query_one("#cleanup-count-input", Input).value or 10)
+                top_n = int(self.query_one(".cleanup-count-input", Input).value or 10)
             except ValueError:
                 top_n = 10
             scored = [(p, s) for p, s in self._cleanup_scores.items() if not self._settings.is_ignored(p)]
@@ -536,42 +525,39 @@ class SettingsScreen(ModalScreen[None]):
         with Container(classes="modal-dialog"):
             with Horizontal(classes="modal-header"):
                 yield Static("⚙️ Settings", classes="modal-title")
-                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+                yield Button("✕", classes="modal-close-btn modal-cancel")
             with Vertical(classes="modal-body"):
                 yield Label("🚫 Ignore Patterns (one per line):")
-                yield TextArea("\n".join(self._settings.ignore_patterns), id="ignore-text")
+                yield TextArea("\n".join(self._settings.ignore_patterns), classes="ignore-text")
                 yield Label("🎯 Custom Rules (JSON):")
-                yield TextArea(json.dumps(self._settings.custom_rules, indent=2), id="rules-text")
+                yield TextArea(json.dumps(self._settings.custom_rules, indent=2), classes="rules-text")
                 yield Label("📦 Archive Path:")
-                yield Input(value=self._settings.archive_path, id="archive-path")
+                yield Input(value=self._settings.archive_path, classes="archive-path")
                 yield Label("📦 Archive After (days):")
-                yield Input(value=str(self._settings.archive_days), id="archive-days")
+                yield Input(value=str(self._settings.archive_days), classes="archive-days")
                 yield Label("🛡️ Quarantine Path:")
-                yield Input(value=self._settings.quarantine_path, id="quarantine-path")
+                yield Input(value=self._settings.quarantine_path, classes="quarantine-path")
                 yield Label("🏷️ Cluster Labels (JSON: {\"cat:cid\": \"label\"}):")
-                yield TextArea(json.dumps(self._settings.cluster_labels, indent=2), id="cluster-labels-text")
+                yield TextArea(json.dumps(self._settings.cluster_labels, indent=2), classes="cluster-labels-text")
                 with Grid(id="settings-btn-row"):
-                    yield Button("❌ Cancel", variant="primary", id="settings-cancel")
-                    yield Button("💾 Save", variant="success", id="settings-save")
+                    yield Button("❌ Cancel", variant="primary", classes="modal-cancel")
+                    yield Button("💾 Save", variant="success", classes="settings-save")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "modal-close-btn":
+        if "modal-cancel" in event.button.classes:
             self.dismiss(None)
             return
-        if event.button.id == "settings-save":
-            self._settings.ignore_patterns = [l for l in self.query_one("#ignore-text", TextArea).text.splitlines() if l.strip()]
-            try: self._settings.custom_rules = json.loads(self.query_one("#rules-text", TextArea).text)
+        if "settings-save" in event.button.classes:
+            self._settings.ignore_patterns = [l for l in self.query_one(".ignore-text", TextArea).text.splitlines() if l.strip()]
+            try: self._settings.custom_rules = json.loads(self.query_one(".rules-text", TextArea).text)
             except json.JSONDecodeError: self.app.notify("Invalid JSON in rules.", severity="warning")
-            self._settings.archive_path = self.query_one("#archive-path", Input).value
-            self._settings.archive_days = int(self.query_one("#archive-days", Input).value or 90)
-            self._settings.quarantine_path = self.query_one("#quarantine-path", Input).value
-            try: self._settings.cluster_labels = json.loads(self.query_one("#cluster-labels-text", TextArea).text)
+            self._settings.archive_path = self.query_one(".archive-path", Input).value
+            self._settings.archive_days = int(self.query_one(".archive-days", Input).value or 90)
+            self._settings.quarantine_path = self.query_one(".quarantine-path", Input).value
+            try: self._settings.cluster_labels = json.loads(self.query_one(".cluster-labels-text", TextArea).text)
             except json.JSONDecodeError: self.app.notify("Invalid JSON in cluster labels.", severity="warning")
             self._settings.save()
             self.app.notify("Settings saved!", severity="information")
-            self.dismiss(None)
-        else:
-            self.app.notify("Changes discarded.", severity="information")
             self.dismiss(None)
 
 class HistoryScreen(ModalScreen[None]):
@@ -579,7 +565,7 @@ class HistoryScreen(ModalScreen[None]):
     HistoryScreen { align: center middle; }
     .modal-dialog { width: 90; height: 45; }
     #history-table { height: 1fr; background: #1e1e2e; border: solid #313244; margin-bottom: 1; }
-    #history-btn-row { grid-size: 3; grid-gutter: 0 1; height: auto; }
+    #history-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; }
     #history-btn-row Button { width: 100%; }
     """
     def __init__(self, history: HistoryManager) -> None:
@@ -591,7 +577,7 @@ class HistoryScreen(ModalScreen[None]):
         with Container(classes="modal-dialog"):
             with Horizontal(classes="modal-header"):
                 yield Static("📜 History & Undo", classes="modal-title")
-                yield Button("✕", id="modal-close-btn", classes="modal-close-btn")
+                yield Button("✕", classes="modal-close-btn modal-cancel")
             with Vertical(classes="modal-body"):
                 table = DataTable(id="history-table")
                 table.add_columns("Time", "Action", "Files", "Status")
@@ -603,24 +589,21 @@ class HistoryScreen(ModalScreen[None]):
                     table.add_row(t, entry["action"], str(len(entry["sources"])), "✅ Done", key=entry["id"])
                 yield table
                 with Grid(id="history-btn-row"):
-                    yield Button("↩️ Undo Selected", id="undo-btn")
-                    yield Button("📤 Export Report", id="export-report-btn")
-                    yield Button("Close", id="history-close")
+                    yield Button("↩️ Undo Selected", classes="undo-btn")
+                    yield Button("📤 Export Report", classes="export-report-btn")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        btn = event.button.id
-        if btn == "modal-close-btn":
+        classes = event.button.classes
+        if "modal-cancel" in classes:
             self.dismiss(None)
             return
-        if btn == "history-close":
-            self.dismiss(None)
-        elif btn == "undo-btn":
+        if "undo-btn" in classes:
             table = self.query_one("#history-table", DataTable)
             if table.cursor_row is not None and 0 <= table.cursor_row < len(self._row_keys):
                 self._history.mark_undone(self._row_keys[table.cursor_row])
                 self.app.notify("Marked for undo.", severity="information")
                 self.dismiss(None)
-        elif btn == "export-report-btn":
+        elif "export-report-btn" in classes:
             dest = Path.home() / f"shelvr_report_{datetime.now():%Y%m%d_%H%M%S}.csv"
             dest.write_text(self._history.to_report())
             self.app.notify(f"Report saved to {dest.name}", severity="information")
@@ -717,7 +700,7 @@ class ShelvrApp(App[None]):
     }
     #context-rail .rail-title { color: #cba6f7; text-style: bold; margin-bottom: 1; }
     
-    /* Action Rail Buttons (Fixed Visibility) */
+    /* Action Rail Buttons */
     #action-rail { margin-top: 1; }
     #action-rail Button { 
         width: 100%; 
@@ -935,7 +918,6 @@ class ShelvrApp(App[None]):
         container.remove_children()
         parts = list(self.config.target_path.parts)
         for i, part in enumerate(parts):
-            # FIX: Use classes and custom attribute instead of ID to prevent DuplicateIds crash
             btn = Button(part, classes="breadcrumb-btn")
             btn.idx = i 
             btn.styles.width = "auto"
@@ -948,15 +930,16 @@ class ShelvrApp(App[None]):
             btn.styles.margin = (0, 0, 0, 0)
             container.mount(btn)
             if i < len(parts) - 1:
-                sep = Static(" / ", classes="breadcrumb-sep")
+                sep = Static(" > ", classes="breadcrumb-sep")
                 sep.styles.color = "#6c7086"
                 sep.styles.margin = (0, 0, 0, 0)
                 sep.styles.height = 3
                 container.mount(sep)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        # Handle Breadcrumb Clicks safely
-        if "breadcrumb-btn" in event.button.classes:
+        classes = event.button.classes
+        
+        if "breadcrumb-btn" in classes:
             idx = getattr(event.button, "idx", None)
             if idx is not None:
                 parts = list(self.config.target_path.parts)
@@ -967,47 +950,51 @@ class ShelvrApp(App[None]):
                 self.run_scan(use_ml=False)
             return
 
-        btn = event.button.id
-        if btn == "scan-btn": self.run_scan(use_ml=False)
-        elif btn == "ml-btn": self.run_scan(use_ml=True)
-        elif btn == "tools-btn": self.action_tools()
-        elif btn == "settings-btn": self.action_settings()
-        elif btn == "history-btn": self.action_history()
-        elif btn == "browse-btn": self.open_browse_screen()
-        elif btn == "cluster-toggle-btn": self.action_toggle_cluster_view()
-        elif btn == "cmd-btn": self.action_command_palette()
-        elif btn == "rail-open": self.action_open_selected()
-        elif btn == "rail-reveal": self.action_reveal_selected()
-        elif btn == "rail-rename": self.rename_selected()
-        elif btn == "rail-delete": self.delete_selected()
-        elif btn == "rail-move": self.move_selected_to_category()
-        elif btn == "rail-similar": self._show_related_files()
-        elif btn == "rail-mark": self.action_toggle_mark()
-        elif btn == "rail-cleanup": self._preview_smart_cleanup()
-        elif btn == "rail-archive": self._preview_archive_old()
-        elif btn == "suggest-archive": self._preview_archive_old()
-        elif btn == "suggest-cleanup": self._preview_smart_cleanup()
-        elif btn == "suggest-quarantine": self._quarantine_anomalies()
-        elif btn == "suggest-mapping": self.action_tools()
-        elif btn == "suggest-sweeper": self.action_tools()
-        elif btn == "suggest-anomalies": self.show_only_anomalies = True
+        btn_id = event.button.id
+        if btn_id == "scan-btn": self.run_scan(use_ml=False)
+        elif btn_id == "ml-btn": self.run_scan(use_ml=True)
+        elif btn_id == "tools-btn": self.action_tools()
+        elif btn_id == "settings-btn": self.action_settings()
+        elif btn_id == "history-btn": self.action_history()
+        elif btn_id == "browse-btn": self.open_browse_screen()
+        elif btn_id == "cluster-toggle-btn": self.action_toggle_cluster_view()
+        elif btn_id == "cmd-btn": self.action_command_palette()
+        
+        # Rail actions
+        elif "rail-open" in classes: self.action_open_selected()
+        elif "rail-reveal" in classes: self.action_reveal_selected()
+        elif "rail-rename" in classes: self.rename_selected()
+        elif "rail-delete" in classes: self.delete_selected()
+        elif "rail-move" in classes: self.move_selected_to_category()
+        elif "rail-similar" in classes: self._show_related_files()
+        elif "rail-mark" in classes: self.action_toggle_mark()
+        elif "rail-cleanup" in classes: self._preview_smart_cleanup()
+        elif "rail-archive" in classes: self._preview_archive_old()
+        
+        # Suggestions
+        elif "suggest-archive" in classes: self._preview_archive_old()
+        elif "suggest-cleanup" in classes: self._preview_smart_cleanup()
+        elif "suggest-quarantine" in classes: self._quarantine_anomalies()
+        elif "suggest-mapping" in classes: self.action_tools()
+        elif "suggest-sweeper" in classes: self.action_tools()
+        elif "suggest-anomalies" in classes: self.show_only_anomalies = True
 
     def _update_action_rail(self) -> None:
         rail = self.query_one("#action-rail", Vertical)
-        for child in list(rail.children): child.remove()
+        rail.remove_children()
         has_sel = self._highlighted_path is not None
         if has_sel:
-            rail.mount(Button("🚀 Open", id="rail-open", variant="primary"))
-            rail.mount(Button("📂 Reveal", id="rail-reveal"))
-            rail.mount(Button("✏️ Rename", id="rail-rename"))
-            rail.mount(Button("🗑️ Delete", id="rail-delete", classes="danger"))
-            rail.mount(Button("📁 Move to Cat", id="rail-move"))
-            rail.mount(Button("🔍 Find Similar", id="rail-similar", classes="ml-btn"))
+            rail.mount(Button("🚀 Open", classes="rail-action rail-open", variant="primary"))
+            rail.mount(Button("📂 Reveal", classes="rail-action rail-reveal"))
+            rail.mount(Button("✏️ Rename", classes="rail-action rail-rename"))
+            rail.mount(Button("🗑️ Delete", classes="rail-action rail-delete danger"))
+            rail.mount(Button("📁 Move to Cat", classes="rail-action rail-move"))
+            rail.mount(Button("🔍 Find Similar", classes="rail-action rail-similar ml-btn"))
             is_marked = self._highlighted_path in self.marked_for_deletion
-            rail.mount(Button("✓ Unmark" if is_marked else "✗ Mark", id="rail-mark"))
+            rail.mount(Button("✓ Unmark" if is_marked else "✗ Mark", classes="rail-action rail-mark"))
         else:
-            rail.mount(Button("🧹 Smart Cleanup", id="rail-cleanup", classes="ml-btn"))
-            rail.mount(Button("📦 Archive Old", id="rail-archive"))
+            rail.mount(Button("🧹 Smart Cleanup", classes="rail-action rail-cleanup ml-btn"))
+            rail.mount(Button("📦 Archive Old", classes="rail-action rail-archive"))
 
     def _handle_tool_plan(self, plans: list[dict]) -> None:
         if not plans: return
@@ -1447,7 +1434,7 @@ class ShelvrApp(App[None]):
 
     def update_suggestions(self) -> None:
         suggestions_list = self.query_one("#suggestions-list", Vertical)
-        for child in list(suggestions_list.children): child.remove()
+        suggestions_list.remove_children()
         if self.scan_result is None or not self.scan_result.files:
             suggestions_list.mount(Static("Run a scan to see smart suggestions."))
             return
@@ -1482,7 +1469,7 @@ class ShelvrApp(App[None]):
             card = Container(
                 Static(title, classes="suggestion-card-title"),
                 Static(desc, classes="suggestion-card-desc"),
-                Horizontal(Button(btn_text, id=btn_id, variant="primary"), classes="suggestion-card-actions"),
+                Horizontal(Button(btn_text, classes=f"suggest-btn {btn_id}", variant="primary"), classes="suggestion-card-actions"),
                 classes="suggestion-card",
             )
             suggestions_list.mount(card)
