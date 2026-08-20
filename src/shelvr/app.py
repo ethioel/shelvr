@@ -1,4 +1,4 @@
-"""Main Textual TUI application for shelvr — Pro Edition (fixed)."""
+"""Main Textual TUI application for shelvr"""
 from __future__ import annotations
 
 import argparse
@@ -46,6 +46,20 @@ from shelvr.config import Config
 from shelvr.downloader import ModelDownloader
 from shelvr.scanner import FileScanner, FileInfo, ScanResult
 from shelvr.utils import format_size, setup_logging, truncate_name
+
+# ────────────────────────────────
+# Category Emojis
+# ────────────────────────────────
+CATEGORY_EMOJIS = {
+    "image": "📸", "document": "📄", "video": "🎬", "audio": "🎵",
+    "archive": "📦", "executable": "⚙️", "code": "💻", "spreadsheet": "📊",
+    "presentation": "📽️", "font": "🔤", "config": "🛠️", "database": "🗄️",
+    "unknown": "❓"
+}
+
+def format_category(cat: str) -> str:
+    emoji = CATEGORY_EMOJIS.get(cat.lower(), "📁")
+    return f"{emoji} {cat.capitalize()}"
 
 # ────────────────────────────────
 # Math / ML Helpers
@@ -188,7 +202,7 @@ class ConfirmDeleteScreen(ModalScreen[bool]):
     ConfirmDeleteScreen { align: center middle; }
     .modal-dialog { width: 60; height: 11; }
     #question { height: 1fr; width: 1fr; content-align: center middle; margin-bottom: 1; }
-    #dialog-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; }
+    #dialog-btn-row { grid-size: 1; height: auto; }
     #dialog-btn-row Button { width: 100%; }
     """
     def __init__(self, count: int, total_size: float, safe_mode: bool) -> None:
@@ -204,7 +218,6 @@ class ConfirmDeleteScreen(ModalScreen[bool]):
             with Vertical(classes="modal-body"):
                 yield Static(f"Delete {self.count} files ({format_size(self.total_size)})?\nMode: {mode}", id="question")
                 with Grid(id="dialog-btn-row"):
-                    yield Button("Cancel", variant="primary", classes="modal-cancel")
                     yield Button("Delete", variant="error", classes="modal-confirm")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -256,7 +269,7 @@ class DryRunScreen(ModalScreen[bool]):
     DryRunScreen { align: center middle; }
     .modal-dialog { width: 90; height: 40; }
     #dry-list { height: 1fr; background: #1e1e2e; border: solid #313244; padding: 0 1; overflow-y: auto; margin-bottom: 1; }
-    #dry-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; }
+    #dry-btn-row { grid-size: 1; height: auto; }
     #dry-btn-row Button { width: 100%; }
     .dry-move { color: #89b4fa; } .dry-delete { color: #f38ba8; } .dry-archive { color: #f9e2af; }
     """
@@ -280,7 +293,6 @@ class DryRunScreen(ModalScreen[bool]):
                 if len(self.plans) > 100: lines.append(f"\n... and {len(self.plans) - 100} more")
                 yield Static("\n".join(lines) if lines else "No actions planned.", id="dry-list")
                 with Grid(id="dry-btn-row"):
-                    yield Button("❌ Cancel", variant="primary", classes="modal-cancel")
                     yield Button("✅ Execute", variant="success", classes="modal-confirm")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -294,7 +306,7 @@ class RenameScreen(ModalScreen[str | None]):
     RenameScreen { align: center middle; }
     .modal-dialog { width: 60; height: 12; }
     #ren-input { margin-bottom: 1; }
-    #ren-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; }
+    #ren-btn-row { grid-size: 1; height: auto; }
     #ren-btn-row Button { width: 100%; }
     """
     def __init__(self, current_name: str) -> None:
@@ -309,7 +321,6 @@ class RenameScreen(ModalScreen[str | None]):
             with Vertical(classes="modal-body"):
                 yield Input(value=self.current_name, id="ren-input")
                 with Grid(id="ren-btn-row"):
-                    yield Button("Cancel", variant="primary", classes="modal-cancel")
                     yield Button("Rename", variant="success", classes="modal-confirm")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -459,7 +470,9 @@ class ToolsScreen(ModalScreen[list[dict]]):
             base = Path(self.query_one(".smart-move-input", Input).value.strip() or self._target_path)
             for f in self._scan.files:
                 if self._settings.is_ignored(f.path): continue
-                plans.append({"action": "move", "source": f.path, "dest": str(base / f.category / f.name)})
+                # Detect if folder exists (shutil.move handles this, but we format the name nicely)
+                cat_name = format_category(f.category)
+                plans.append({"action": "move", "source": f.path, "dest": str(base / cat_name / f.name)})
         elif "preview-dupes-btn" in classes:
             hash_map: dict[str, list[FileInfo]] = {}
             for f in self._scan.files:
@@ -497,7 +510,8 @@ class ToolsScreen(ModalScreen[list[dict]]):
             cutoff = datetime.now() - timedelta(days=self._settings.archive_days)
             for f in self._scan.files:
                 if f.modified < cutoff and not self._settings.is_ignored(f.path):
-                    plans.append({"action": "archive", "source": f.path, "dest": str(archive_root / f.category / f.name)})
+                    cat_name = format_category(f.category)
+                    plans.append({"action": "archive", "source": f.path, "dest": str(archive_root / cat_name / f.name)})
         elif "preview-cleanup-btn" in classes:
             try:
                 top_n = int(self.query_one(".cleanup-count-input", Input).value or 10)
@@ -514,7 +528,7 @@ class SettingsScreen(ModalScreen[None]):
     SettingsScreen { align: center middle; }
     .modal-dialog { width: 80; height: 45; overflow-y: auto; }
     TextArea { height: 6; margin-bottom: 1; }
-    #settings-btn-row { grid-size: 2; grid-gutter: 0 1; height: auto; margin-top: 1; }
+    #settings-btn-row { grid-size: 1; height: auto; margin-top: 1; }
     #settings-btn-row Button { width: 100%; }
     """
     def __init__(self, settings: AppSettings) -> None:
@@ -540,7 +554,6 @@ class SettingsScreen(ModalScreen[None]):
                 yield Label("🏷️ Cluster Labels (JSON: {\"cat:cid\": \"label\"}):")
                 yield TextArea(json.dumps(self._settings.cluster_labels, indent=2), classes="cluster-labels-text")
                 with Grid(id="settings-btn-row"):
-                    yield Button("❌ Cancel", variant="primary", classes="modal-cancel")
                     yield Button("💾 Save", variant="success", classes="settings-save")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -572,6 +585,7 @@ class HistoryScreen(ModalScreen[None]):
         super().__init__()
         self._history = history
         self._row_keys: list[str] = []
+        self._selected_ids: set[str] = set()
 
     def compose(self) -> ComposeResult:
         with Container(classes="modal-dialog"):
@@ -580,17 +594,27 @@ class HistoryScreen(ModalScreen[None]):
                 yield Button("✕", classes="modal-close-btn modal-cancel")
             with Vertical(classes="modal-body"):
                 table = DataTable(id="history-table")
-                table.add_columns("Time", "Action", "Files", "Status")
+                table.add_columns("✓", "Time", "Action", "Files", "Status")
                 table.cursor_type = "row"
                 self._row_keys = []
                 for entry in self._history.get_undoable()[:50]:
                     t = entry["timestamp"][:16].replace("T", " ")
                     self._row_keys.append(entry["id"])
-                    table.add_row(t, entry["action"], str(len(entry["sources"])), "✅ Done", key=entry["id"])
+                    table.add_row("", t, entry["action"], str(len(entry["sources"])), "✅ Done", key=entry["id"])
                 yield table
                 with Grid(id="history-btn-row"):
                     yield Button("↩️ Undo Selected", classes="undo-btn")
                     yield Button("📤 Export Report", classes="export-report-btn")
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if event.data_table.id == "history-table":
+            row_key = str(event.row_key.value)
+            if row_key in self._selected_ids:
+                self._selected_ids.remove(row_key)
+                event.data_table.update_cell(event.row_key, "✓", "")
+            else:
+                self._selected_ids.add(row_key)
+                event.data_table.update_cell(event.row_key, "✓", "✓")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         classes = event.button.classes
@@ -598,11 +622,13 @@ class HistoryScreen(ModalScreen[None]):
             self.dismiss(None)
             return
         if "undo-btn" in classes:
-            table = self.query_one("#history-table", DataTable)
-            if table.cursor_row is not None and 0 <= table.cursor_row < len(self._row_keys):
-                self._history.mark_undone(self._row_keys[table.cursor_row])
-                self.app.notify("Marked for undo.", severity="information")
-                self.dismiss(None)
+            if not self._selected_ids:
+                self.app.notify("Select rows to undo.", severity="warning")
+                return
+            for rid in self._selected_ids:
+                self._history.mark_undone(rid)
+            self.app.notify(f"Marked {len(self._selected_ids)} actions for undo.", severity="information")
+            self.dismiss(None)
         elif "export-report-btn" in classes:
             dest = Path.home() / f"shelvr_report_{datetime.now():%Y%m%d_%H%M%S}.csv"
             dest.write_text(self._history.to_report())
@@ -700,11 +726,16 @@ class ShelvrApp(App[None]):
     }
     #context-rail .rail-title { color: #cba6f7; text-style: bold; margin-bottom: 1; }
     
-    /* Action Rail Buttons */
-    #action-rail { margin-top: 1; }
+    /* Action Rail Buttons (Grid View) */
+    #action-rail { 
+        grid-size: 2; 
+        grid-gutter: 1 1; 
+        margin-top: 1; 
+        height: auto;
+    }
     #action-rail Button { 
         width: 100%; 
-        margin-bottom: 1; 
+        margin-bottom: 0; 
         height: 3; 
         color: #1e1e2e; 
         text-style: bold; 
@@ -719,8 +750,10 @@ class ShelvrApp(App[None]):
     .suggestion-card-actions { height: auto; margin-top: 1; margin-bottom: 1; }
     .suggestion-card-actions Button { width: auto; min-width: 10; height: 3; margin: 0 1 0 0; }
     
-    #progress { margin-top: 1; display: none; }
-    #progress.visible { display: block; }
+    #progress-row { height: 3; margin-top: 1; display: none; }
+    #progress-row.visible { display: flex; }
+    #progress { width: 1fr; }
+    .cancel-scan { width: 3; height: 3; margin-left: 1; }
     
     Button { background: #89b4fa; color: #1e1e2e; text-style: bold; }
     Button:hover { background: #74c7ec; }
@@ -767,6 +800,7 @@ class ShelvrApp(App[None]):
         self.settings = AppSettings(data_dir / "settings.json")
         self.scanner: FileScanner | None = None
         self.ml_engine: MLEngine | None = None
+        self._scan_worker: Worker | None = None
         self._current_filter: str = ""
         self._sort_column: int = 2
         self._sort_reverse: bool = True
@@ -825,8 +859,10 @@ class ShelvrApp(App[None]):
                 yield Vertical(id="suggestions-list")
                 yield Rule()
                 yield Label("⚡ Quick Actions", classes="rail-title")
-                yield Vertical(id="action-rail")
-                yield ProgressBar(total=100, id="progress")
+                yield Grid(id="action-rail")
+                with Horizontal(id="progress-row"):
+                    yield ProgressBar(total=100, id="progress")
+                    yield Button("✕", id="cancel-scan-btn", classes="danger cancel-scan")
                 
         yield Footer()
 
@@ -917,18 +953,27 @@ class ShelvrApp(App[None]):
         container = self.query_one("#path-breadcrumbs", Horizontal)
         container.remove_children()
         parts = list(self.config.target_path.parts)
+        
+        # Warn if scanning root drive
+        if len(parts) == 1 and parts[0].endswith(":\\"):
+            self.notify("Scanning root drive may take a long time or fail due to system permissions.", severity="warning", timeout=5)
+
         for i, part in enumerate(parts):
             btn = Button(part, classes="breadcrumb-btn")
             btn.idx = i 
+            
+            is_last = (i == len(parts) - 1)
             btn.styles.width = "auto"
             btn.styles.min_width = 3
             btn.styles.height = 3
             btn.styles.background = "transparent"
-            btn.styles.color = "#89b4fa"
+            btn.styles.color = "#cba6f7" if is_last else "#89b4fa"
+            btn.styles.text_style = "bold" if is_last else ""
             btn.styles.border = "none"
             btn.styles.padding = (0, 1)
             btn.styles.margin = (0, 0, 0, 0)
             container.mount(btn)
+            
             if i < len(parts) - 1:
                 sep = Static(" > ", classes="breadcrumb-sep")
                 sep.styles.color = "#6c7086"
@@ -959,6 +1004,10 @@ class ShelvrApp(App[None]):
         elif btn_id == "browse-btn": self.open_browse_screen()
         elif btn_id == "cluster-toggle-btn": self.action_toggle_cluster_view()
         elif btn_id == "cmd-btn": self.action_command_palette()
+        elif btn_id == "cancel-scan-btn":
+            if self._scan_worker:
+                self._scan_worker.cancel()
+                self.notify("Scan cancelled.", severity="warning")
         
         # Rail actions
         elif "rail-open" in classes: self.action_open_selected()
@@ -980,7 +1029,7 @@ class ShelvrApp(App[None]):
         elif "suggest-anomalies" in classes: self.show_only_anomalies = True
 
     def _update_action_rail(self) -> None:
-        rail = self.query_one("#action-rail", Vertical)
+        rail = self.query_one("#action-rail", Grid)
         rail.remove_children()
         has_sel = self._highlighted_path is not None
         if has_sel:
@@ -1041,16 +1090,18 @@ class ShelvrApp(App[None]):
         self._drift_delta = None
         self._cluster_histogram = {}
         self.refresh_table()
+        progress_row = self.query_one("#progress-row", Horizontal)
+        progress_row.add_class("visible")
         progress = self.query_one("#progress", ProgressBar)
-        progress.remove_class("visible")
         progress.update(total=100, progress=0)
-        progress.add_class("visible")
         self.query_one("#stats-content", Static).update("⏳ Scanning...")
-        return self.run_worker(
+        
+        self._scan_worker = self.run_worker(
             partial(self._scan_folder, use_ml=use_ml, recursive=self.recursive_scan),
             name="scan_folder",
             thread=True,
         )
+        return self._scan_worker
 
     def _scan_folder(self, use_ml: bool = False, recursive: bool = False) -> None:
         worker = get_current_worker()
@@ -1060,7 +1111,7 @@ class ShelvrApp(App[None]):
         def set_status(msg: str) -> None:
             self.call_from_thread(lambda: self.query_one("#stats-content", Static).update(msg))
         def hide_progress() -> None:
-            self.call_from_thread(lambda: self.query_one("#progress", ProgressBar).remove_class("visible"))
+            self.call_from_thread(lambda: self.query_one("#progress-row", Horizontal).remove_class("visible"))
         try:
             target = self.config.target_path
             if not target.exists():
@@ -1270,6 +1321,9 @@ class ShelvrApp(App[None]):
         anomaly_str = "  [anomaly-badge]⚠️ ANOMALY[/]" if anomaly else ""
         conf_cls = "confidence-high" if conf >= 0.7 else "confidence-mid" if conf >= 0.4 else "confidence-low"
         conf_bar = "█" * int(conf * 10) + "░" * (10 - int(conf * 10))
+        
+        cat_display = format_category(file_info.category)
+        
         overview_lines = [
             f"[b]Name:[/b]        {file_info.name}",
             f"[b]Path:[/b]        {file_info.path}",
@@ -1277,7 +1331,7 @@ class ShelvrApp(App[None]):
             f"[b]Modified:[/b]    {file_info.modified.strftime('%Y-%m-%d %H:%M:%S')}",
             f"[b]Created:[/b]     {created_str}",
             f"[b]Extension:[/b]   {file_info.extension or 'none'}",
-            f"[b]Category:[/b]    {file_info.category}{cluster_str}{anomaly_str}",
+            f"[b]Category:[/b]    {cat_display}{cluster_str}{anomaly_str}",
             f"[b]Permissions:[/b] {perms}",
             f"[b]Confidence:[/b]  [{conf_cls}]{conf_bar} {conf:.0%}[/]",
             f"[b]Clean Score:[/b] [cleanup-score]{cleanup:.0f}/100[/]",
@@ -1386,7 +1440,7 @@ class ShelvrApp(App[None]):
                 cid = self._cluster_map.get(fi.path, -1)
                 col_val = self.settings.get_cluster_label(fi.category, cid) if cid >= 0 else "—"
             else:
-                col_val = fi.category
+                col_val = format_category(fi.category)
             conf = self._confidence_map.get(fi.path, 0.0)
             conf_bar = "█" * int(conf * 5) + "░" * (5 - int(conf * 5))
             table.add_row(
@@ -1423,7 +1477,7 @@ class ShelvrApp(App[None]):
         for cat, count in sorted(categories.items(), key=lambda x: x[1], reverse=True)[:6]:
             bar_len = int((count / total_files) * 10)
             bar = "█" * bar_len + "░" * (10 - bar_len)
-            lines.append(f"  {bar} {cat}: {count}")
+            lines.append(f"  {bar} {format_category(cat)}: {count}")
         if self._anomaly_paths:
             lines.append("")
             lines.append(f"⚠️ {len(self._anomaly_paths)} anomalies detected")
@@ -1483,7 +1537,8 @@ class ShelvrApp(App[None]):
         archive_root = Path(self.settings.archive_path)
         for f in self.scan_result.files:
             if f.modified < cutoff and not self.settings.is_ignored(f.path):
-                plans.append({"action": "archive", "source": f.path, "dest": str(archive_root / f.category / f.name)})
+                cat_name = format_category(f.category)
+                plans.append({"action": "archive", "source": f.path, "dest": str(archive_root / cat_name / f.name)})
         if plans:
             self.push_screen(DryRunScreen(plans, title="📦 Archive Old Files"), lambda c: self._execute_plans(plans, c))
         else:
@@ -1513,11 +1568,12 @@ class ShelvrApp(App[None]):
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         if event.row_key is None: return
-        path = str(event.row_key.value)
-        if path in self.marked_for_deletion:
-            self.marked_for_deletion = [p for p in self.marked_for_deletion if p != path]
-        else:
-            self.marked_for_deletion = [*self.marked_for_deletion, path]
+        if event.data_table.id == "file-table":
+            path = str(event.row_key.value)
+            if path in self.marked_for_deletion:
+                self.marked_for_deletion = [p for p in self.marked_for_deletion if p != path]
+            else:
+                self.marked_for_deletion = [*self.marked_for_deletion, path]
 
     def open_selected(self) -> None:
         if self._highlighted_path: self._open_file(self._highlighted_path)
@@ -1563,12 +1619,13 @@ class ShelvrApp(App[None]):
         if not self._highlighted_path or not self.scan_result: return
         file_info = next((f for f in self.scan_result.files if f.path == self._highlighted_path), None)
         if not file_info: return
-        dest = self.config.target_path / file_info.category / file_info.name
+        cat_name = format_category(file_info.category)
+        dest = self.config.target_path / cat_name / file_info.name
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(self._highlighted_path, dest)
             self.history.add("move", [self._highlighted_path], [str(dest)])
-            self.notify(f"Moved to {file_info.category}/", title="Done")
+            self.notify(f"Moved to {cat_name}/", title="Done")
             self.run_scan(use_ml=False)
         except Exception as exc:
             self.notify(f"Move failed: {exc}", severity="error")
