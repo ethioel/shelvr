@@ -1045,7 +1045,7 @@ class ShelvrApp(App[None]):
                     yield Switch(value=False, id="recursive-switch")
                 yield DataTable(id="file-table")
             with Vertical(id="inspector-pane"):
-                yield Label("📦 shelvr v3.0  |  The Intelligent File Butler", id="brand-label")
+                yield Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label")
                 yield Horizontal(id="path-breadcrumbs")
                 yield Static("", id="profile-badge")
                 with TabbedContent(id="inspector-tabs"):
@@ -2110,7 +2110,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--path", type=Path, help="Directory to scan (overrides SHELVR_PATH)")
     parser.add_argument("--download-models", action="store_true", help="Download ML models and exit")
     parser.add_argument("--ml", action="store_true", help="Use ML categorization on startup")
-    parser.add_argument("--version", action="version", version="%(prog)s 3.0.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 2.0")
     return parser.parse_args(argv)
 
 def main(argv: list[str] | None = None) -> int:
@@ -2119,7 +2119,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.path:
         object.__setattr__(config, "target_path", args.path.expanduser())
     logger = setup_logging(config.log_level)
-    logger.info("shelvr v3.0 starting...")
+    logger.info("shelvr v2.0 starting...")
     logger.info("Target: %s", config.target_path)
     if args.download_models:
         logger.info("Downloading ML models...")
