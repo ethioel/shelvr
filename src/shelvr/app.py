@@ -48,11 +48,10 @@ from shelvr.utils import format_size, setup_logging, truncate_name
 
 
 # ────────────────────────────────
-# Theme palette (terminal-rice / awesome-tuis style)
+# Theme palette
 # ────────────────────────────────
-# BG      #0f0f16   PANEL   #12121b   RAISED  #14141f
-# BORDER  #34344a   GREEN   #b3f0b3   PINK    #e58e8e
-# TEXT    #c6c6d8   MUTED   #8a8aa3   AMBER   #e5c07b
+# BG #0f0f16  PANEL #12121b  RAISED #14141f  BORDER #34344a
+# GREEN #b3f0b3  PINK #e58e8e  TEXT #c6c6d8  MUTED #8a8aa3  AMBER #e5c07b
 
 CATEGORY_EMOJIS = {
     "image": "📸", "document": "📄", "video": "🎬", "audio": "🎵",
@@ -279,13 +278,13 @@ class AppSettings:
 
 
 # ────────────────────────────────
-# Shared modal CSS
+# Shared modal CSS — header layout fixed so ✕ never overlaps
 # ────────────────────────────────
 
 _MODAL_BASE_CSS = """
 .modal-dialog { border: tall #e58e8e; background: #12121b; padding: 0; overflow-y: auto; }
 .modal-header { height: 3; background: #14141f; border-bottom: solid #34344a; padding: 0 1; }
-.modal-title { width: 1fr; content-align: left middle; color: #b3f0b3; text-style: bold; }
+.modal-title { width: 1fr; height: 3; content-align: left middle; color: #b3f0b3; text-style: bold; }
 .modal-close { width: 3; min-width: 3; max-width: 3; height: 3; padding: 0; margin: 0; border: none; background: #e58e8e; color: #0f0f16; text-style: bold; }
 .modal-close:hover { background: #f2b0b0; }
 .modal-body { padding: 1; }
@@ -973,7 +972,7 @@ class ShelvrApp(App[None]):
     #filter-input { margin-bottom: 1; background: #101016; border: solid #34344a; color: #c6c6d8; }
     #filter-input:focus { border: solid #e58e8e; }
 
-    /* Toggle chips */
+    /* ◯/● switch toggles */
     #toggle-row { height: 3; margin-bottom: 1; }
     .toggle-btn { width: 1fr; height: 3; margin-right: 1; background: #14141f; color: #8a8aa3; border: solid #34344a; }
     .toggle-btn:hover { border: solid #e58e8e; color: #c6c6d8; }
@@ -1114,8 +1113,8 @@ class ShelvrApp(App[None]):
                 yield Label("📂 Files")
                 yield Input(placeholder="Filter files...", id="filter-input")
                 with Horizontal(id="toggle-row"):
-                    yield Button("🔍 Deep Scan [OFF]", id="recursive-toggle", classes="toggle-btn")
-                    yield Button("🛡 Safe Delete [ON]", id="safe-toggle", classes="toggle-btn toggle-on")
+                    yield Button("🔍 Deep Scan  ◯ OFF", id="recursive-toggle", classes="toggle-btn")
+                    yield Button("🛡 Safe Delete  ● ON", id="safe-toggle", classes="toggle-btn toggle-on")
                 yield DataTable(id="file-table")
 
             # ── Pane 2: Inspector ──
@@ -1164,15 +1163,16 @@ class ShelvrApp(App[None]):
         self._update_toggles()
         self.query_one("#suggestions-list", Vertical).mount(Static("Run a scan to see smart suggestions."))
 
-    # ── Toggles ──────────────────────────────
+    # ── ◯/● switch toggles ───────────────────
 
     def _update_toggles(self) -> None:
         try:
             rec = self.query_one("#recursive-toggle", Button)
-            rec.label = f"🔍 Deep Scan [{'ON' if self.recursive_scan else 'OFF'}]"
+            rec.label = f"🔍 Deep Scan  {'● ON' if self.recursive_scan else '◯ OFF'}"
             rec.set_class(self.recursive_scan, "toggle-on")
+
             safe = self.query_one("#safe-toggle", Button)
-            safe.label = f"🛡 Safe Delete [{'ON' if self.safe_mode else 'OFF'}]"
+            safe.label = f"🛡 Safe Delete  {'● ON' if self.safe_mode else '◯ OFF'}"
             safe.set_class(self.safe_mode, "toggle-on")
         except Exception:
             pass
