@@ -1,4 +1,4 @@
-"""Scanning engine for shelvr — v3."""
+"""Scanning engine for shelvr"""
 
 from __future__ import annotations
 
