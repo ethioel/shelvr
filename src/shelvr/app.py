@@ -716,8 +716,8 @@ class ShelvrApp(App[None]):
     #context-rail { width: 25%; min-width: 24; background: #12121b; padding: 1; overflow-y: auto; }
     #context-rail .rail-title { color: #b3f0b3; text-style: bold; margin-bottom: 1; }
     
-    /* Action Rail moved to Inspector Pane */
-    #action-rail { grid-size: 2; grid-gutter: 1 1; margin: 1 0; height: auto; }
+    /* Action Rail moved to bottom of Inspector Pane */
+    #action-rail { grid-size: 2; grid-gutter: 1 1; margin-top: 1; height: auto; }
     #action-rail Button { width: 100%; min-width: 8; margin-bottom: 0; height: 3; background: #14141f; color: #c6c6d8; border: solid #34344a; }
     #action-rail Button:hover { border: solid #e58e8e; color: #e58e8e; background: #1a1a26; }
     
@@ -816,7 +816,6 @@ class ShelvrApp(App[None]):
                 yield Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label")
                 yield Horizontal(id="path-breadcrumbs")
                 yield Static("", id="profile-badge")
-                yield Grid(id="action-rail")  # MOVED HERE: Quick Actions now live under the Profile Badge
                 with TabbedContent(id="inspector-tabs"):
                     with TabPane("📋 Overview"):
                         yield Static("Select a file to inspect.", id="inspector-overview")
@@ -824,13 +823,13 @@ class ShelvrApp(App[None]):
                         yield Static("", id="inspector-preview")
                     with TabPane("🧠 ML Intelligence"):
                         yield Static("", id="inspector-ml")
+                yield Grid(id="action-rail")  # Quick Actions now live at the bottom of the Inspector Pane
             with Vertical(id="context-rail"):
                 yield Label("📊 Dashboard", classes="rail-title")
                 yield Static("", id="stats-content")
                 yield Rule()
                 yield Label("💡 Smart Suggestions", classes="rail-title")
                 yield Vertical(id="suggestions-list")
-                # REMOVED Quick Actions from here to give Suggestions full height
                 with Horizontal(id="progress-row"):
                     yield ProgressBar(total=100, id="progress", show_eta=False)
                     yield Static("", id="progress-label")
@@ -996,6 +995,18 @@ class ShelvrApp(App[None]):
         if isinstance(self.screen, ModalScreen): return
         classes = event.button.classes
 
+        # Dedicated routing block for Smart Suggestion buttons
+        if "suggest-btn" in classes:
+            if "suggest-archive" in classes: self._preview_archive_old()
+            elif "suggest-cleanup" in classes: self._preview_smart_cleanup()
+            elif "suggest-quarantine" in classes: self._quarantine_anomalies()
+            elif "suggest-mapping" in classes: self._preview_smart_mapping()
+            elif "suggest-sweeper" in classes or "suggest-dupes" in classes: self._preview_duplicates()
+            elif "suggest-similar" in classes: self._build_plans_worker({"tool": "sim"})
+            elif "suggest-librarian" in classes: self.action_librarian()
+            elif "suggest-anomalies" in classes: self._review_anomalies()
+            return
+
         for c in classes:
             if c.startswith("suggest-adopt-"):
                 idx = int(c.rsplit("-", 1)[1])
@@ -1035,14 +1046,6 @@ class ShelvrApp(App[None]):
         elif "rail-mark" in classes: self.action_toggle_mark()
         elif "rail-cleanup" in classes: self._preview_smart_cleanup()
         elif "rail-archive" in classes: self._preview_archive_old()
-        elif "suggest-archive" in classes: self._preview_archive_old()
-        elif "suggest-cleanup" in classes: self._preview_smart_cleanup()
-        elif "suggest-quarantine" in classes: self._quarantine_anomalies()
-        elif "suggest-mapping" in classes: self._preview_smart_mapping()
-        elif "suggest-sweeper" in classes or "suggest-dupes" in classes: self._preview_duplicates()
-        elif "suggest-similar" in classes: self._build_plans_worker({"tool": "sim"})
-        elif "suggest-librarian" in classes: self.action_librarian()
-        elif "suggest-anomalies" in classes: self._review_anomalies()
 
     def _handle_tool_request(self, request: dict) -> None:
         if not request: return
@@ -1623,7 +1626,6 @@ class ShelvrApp(App[None]):
         dupes = sum(1 for c in hashes.values() if c > 1)
         if dupes: cards.append(("🔄 Duplicates Found", f"{dupes} groups of identical files.", "suggest-dupes", "Preview Duplicates"))
         
-        # Cheap near-duplicate probe: same extension + ~same size bucket
         buckets: dict[tuple[str, int], int] = {}
         for f in files:
             size_b = getattr(f, "size_bytes", int(f.size_mb * 1048576))
@@ -1653,7 +1655,7 @@ class ShelvrApp(App[None]):
             card = Container(
                 Static(title, classes="suggestion-card-title"),
                 Static(desc, classes="suggestion-card-desc"),
-                Horizontal(Button(btn_text, classes=f"suggest-btn {btn_class}", variant="primary"), classes="suggestion-card-actions"),
+                Horizontal(Button(btn_text, classes=["suggest-btn", btn_class], variant="primary"), classes="suggestion-card-actions"),
                 classes="suggestion-card",
             )
             suggestions_list.mount(card)
