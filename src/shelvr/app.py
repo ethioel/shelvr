@@ -715,9 +715,12 @@ class ShelvrApp(App[None]):
     Tabs > .tabs--tab-active { background: #b3f0b3; color: #0f0f16; text-style: bold; border: none; }
     #context-rail { width: 25%; min-width: 24; background: #12121b; padding: 1; overflow-y: auto; }
     #context-rail .rail-title { color: #b3f0b3; text-style: bold; margin-bottom: 1; }
-    #action-rail { grid-size: 2; grid-gutter: 1 1; margin-top: 1; height: auto; }
+    
+    /* Action Rail moved to Inspector Pane */
+    #action-rail { grid-size: 2; grid-gutter: 1 1; margin: 1 0; height: auto; }
     #action-rail Button { width: 100%; min-width: 8; margin-bottom: 0; height: 3; background: #14141f; color: #c6c6d8; border: solid #34344a; }
     #action-rail Button:hover { border: solid #e58e8e; color: #e58e8e; background: #1a1a26; }
+    
     .suggestion-card { background: #12121b; border: solid #34344a; padding: 0 1; margin-bottom: 1; }
     .suggestion-card-title { color: #b3f0b3; text-style: bold; }
     .suggestion-card-desc { color: #8a8aa3; }
@@ -813,6 +816,7 @@ class ShelvrApp(App[None]):
                 yield Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label")
                 yield Horizontal(id="path-breadcrumbs")
                 yield Static("", id="profile-badge")
+                yield Grid(id="action-rail")  # MOVED HERE: Quick Actions now live under the Profile Badge
                 with TabbedContent(id="inspector-tabs"):
                     with TabPane("📋 Overview"):
                         yield Static("Select a file to inspect.", id="inspector-overview")
@@ -826,9 +830,7 @@ class ShelvrApp(App[None]):
                 yield Rule()
                 yield Label("💡 Smart Suggestions", classes="rail-title")
                 yield Vertical(id="suggestions-list")
-                yield Rule()
-                yield Label("⚡ Quick Actions", classes="rail-title")
-                yield Grid(id="action-rail")
+                # REMOVED Quick Actions from here to give Suggestions full height
                 with Horizontal(id="progress-row"):
                     yield ProgressBar(total=100, id="progress", show_eta=False)
                     yield Static("", id="progress-label")
@@ -1067,10 +1069,8 @@ class ShelvrApp(App[None]):
                         dest_dir = None
                         for rule in self.settings.custom_rules:
                             m = rule.get("match", {})
-                            if m.get("ext") and f.extension.lower() == m["ext"]:
-                                dest_dir = base / rule["dest"]
-                            elif m.get("token") and m["token"] in f.name.lower():
-                                dest_dir = base / rule["dest"]
+                            if m.get("ext") and f.extension.lower() == m["ext"]: dest_dir = base / rule["dest"]
+                            elif m.get("token") and m["token"] in f.name.lower(): dest_dir = base / rule["dest"]
                             if dest_dir: break
                         if dest_dir is None: dest_dir = base / format_category(f.category)
                         try:
@@ -1109,15 +1109,17 @@ class ShelvrApp(App[None]):
                         for b in candidates[i + 1:]:
                             if b.path in seen: continue
                             if a.extension.lower() != b.extension.lower(): continue
-                            size_a = getattr(a, "size_bytes", a.size_mb * 1048576)
-                            size_b = getattr(b, "size_bytes", b.size_mb * 1048576)
+                            size_a = getattr(a, 'size_bytes', a.size_mb * 1048576)
+                            size_b = getattr(b, 'size_bytes', b.size_mb * 1048576)
                             size_diff = abs(size_a - size_b)
                             if size_diff > 1024 and size_diff > (size_a * 0.05): continue
-                            tokens_a = set(re.findall(r"\w+", a.stem.lower()))
-                            tokens_b = set(re.findall(r"\w+", b.stem.lower()))
+                            tokens_a = set(re.findall(r'\w+', a.stem.lower()))
+                            tokens_b = set(re.findall(r'\w+', b.stem.lower()))
                             if tokens_a and tokens_b:
+                                intersection = len(tokens_a & tokens_b)
                                 union = len(tokens_a | tokens_b)
-                                if union > 0 and (len(tokens_a & tokens_b) / union) < 0.5: continue
+                                if union > 0 and (intersection / union) < 0.5: continue
+                            
                             plans.append({"action": "delete", "source": b.path,
                                           "metadata": {"reason": f"Near-duplicate of {Path(a.path).name}"}})
                             seen.add(b.path)
@@ -1600,7 +1602,6 @@ class ShelvrApp(App[None]):
             lines.append(f"⚠️ {len(self.scan_result.errors)} errors (see log)")
         self.query_one("#stats-content", Static).update("\n".join(lines))
 
-    # ── FULL Smart Suggestions — every button routes to its tool action ──
     def update_suggestions(self) -> None:
         suggestions_list = self.query_one("#suggestions-list", Vertical)
         suggestions_list.remove_children()
@@ -1609,27 +1610,19 @@ class ShelvrApp(App[None]):
             return
         files = self.scan_result.files
         cards: list[tuple[str, str, str, str]] = []
-
         risky = [f for f in files if f.category in ("executable", "config") and f.extension in (".exe", ".bat", ".cmd", ".msi", ".sh", ".bin", ".appimage")]
-        if risky:
-            cards.append(("🛡️ Risky Files", f"{len(risky)} potentially dangerous files detected.", "suggest-quarantine", "Quarantine All"))
-
+        if risky: cards.append(("🛡️ Risky Files", f"{len(risky)} potentially dangerous files detected.", "suggest-quarantine", "Quarantine All"))
         categories = {f.category for f in files}
-        if len(categories) >= 4 and len(files) > 20:
-            cards.append(("📁 Disorganized Folder", f"{len(files)} files across {len(categories)} categories.", "suggest-mapping", "Auto-Organize"))
-
+        if len(categories) >= 4 and len(files) > 20: cards.append(("📁 Disorganized Folder", f"{len(files)} files across {len(categories)} categories.", "suggest-mapping", "Auto-Organize"))
         cutoff = datetime.now() - timedelta(days=90)
         old = [f for f in files if f.modified < cutoff]
-        if old:
-            cards.append(("📦 Archive Opportunity", f"{len(old)} files older than 90 days ({format_size(sum(f.size_mb for f in old))}).", "suggest-archive", "Preview Archive"))
-
+        if old: cards.append(("📦 Archive Opportunity", f"{len(old)} files older than 90 days ({format_size(sum(f.size_mb for f in old))}).", "suggest-archive", "Preview Archive"))
         hashes: dict[str, int] = {}
         for f in files:
             if f.hash: hashes[f.hash] = hashes.get(f.hash, 0) + 1
         dupes = sum(1 for c in hashes.values() if c > 1)
-        if dupes:
-            cards.append(("🔄 Duplicates Found", f"{dupes} groups of identical files.", "suggest-dupes", "Preview Duplicates"))
-
+        if dupes: cards.append(("🔄 Duplicates Found", f"{dupes} groups of identical files.", "suggest-dupes", "Preview Duplicates"))
+        
         # Cheap near-duplicate probe: same extension + ~same size bucket
         buckets: dict[tuple[str, int], int] = {}
         for f in files:
@@ -1639,32 +1632,23 @@ class ShelvrApp(App[None]):
         near_dupes = sum(1 for c in buckets.values() if c > 1)
         if near_dupes:
             cards.append(("🔍 Near-Duplicates", f"{near_dupes} groups share extension+size — run the similarity sweep.", "suggest-similar", "Similarity Sweep"))
-
-        if self._anomaly_paths:
-            cards.append(("🧠 ML Anomalies", f"{len(self._anomaly_paths)} unusual files detected.", "suggest-anomalies", "Review Anomalies"))
-
-        try:
-            lib_plans = build_librarian_plans(files[:LIB_CAP], self.config.target_path, self.settings.is_ignored, ml_engine=self.ml_engine)
-        except Exception:
-            lib_plans = []
-        if lib_plans:
-            cards.append(("🎵 Media Librarian", f"{len(lib_plans)} files can be regrouped into collections.", "suggest-librarian", "Preview"))
-
+            
+        if self._anomaly_paths: cards.append(("🧠 ML Anomalies", f"{len(self._anomaly_paths)} unusual files detected.", "suggest-anomalies", "Review Anomalies"))
+        try: lib_plans = build_librarian_plans(files[:LIB_CAP], self.config.target_path, self.settings.is_ignored, ml_engine=self.ml_engine)
+        except Exception: lib_plans = []
+        if lib_plans: cards.append(("🎵 Media Librarian", f"{len(lib_plans)} files can be regrouped into collections.", "suggest-librarian", "Preview"))
         self._habits = mine_habits(self.history.entries)
         for i, h in enumerate(self._habits[:2]):
-            cards.append((f"📚 Learned Habit ×{h['count']}",
-                          f"'{h['pattern'].split(':', 1)[1]}' files usually go to {h['dest']}.",
-                          f"suggest-adopt-{i}", "Adopt Rule"))
-
+            cards.append((f"📚 Learned Habit ×{h['count']}", f"'{h['pattern'].split(':', 1)[1]}' files usually go to {h['dest']}.", f"suggest-adopt-{i}", "Adopt Rule"))
         top_cleanup = sorted(self._cleanup_scores.items(), key=lambda x: x[1], reverse=True)[:5]
         if top_cleanup and top_cleanup[0][1] > 50:
             count = len([s for s in top_cleanup if s[1] > 50])
             cards.append(("🧹 Smart Cleanup", f"{count} high-score cleanup candidates ready.", "suggest-cleanup", "Preview Cleanup"))
-
+        
         if not cards:
             suggestions_list.mount(Static("✅ Folder looks clean! No work needed."))
             return
-
+            
         for title, desc, btn_class, btn_text in cards:
             card = Container(
                 Static(title, classes="suggestion-card-title"),
@@ -1707,7 +1691,8 @@ class ShelvrApp(App[None]):
             h = f.hash
             if h is None:
                 try:
-                    with open(f.path, "rb") as fh: h = hashlib.md5(fh.read(1024 * 1024)).hexdigest()
+                    with open(f.path, "rb") as fh:
+                        h = hashlib.md5(fh.read(1024 * 1024)).hexdigest()
                 except Exception: continue
             if h: hash_map.setdefault(h, []).append(f)
         plans = []
@@ -1716,7 +1701,8 @@ class ShelvrApp(App[None]):
                 keep = max(group, key=lambda x: x.modified)
                 for old in group:
                     if old is not keep:
-                        plans.append({"action": "delete", "source": old.path, "metadata": {"reason": f"duplicate of {keep.name}"}})
+                        plans.append({"action": "delete", "source": old.path,
+                                      "metadata": {"reason": f"duplicate of {keep.name}"}})
         if plans:
             self.push_screen(DryRunScreen(plans, title="🔄 Duplicate Sweeper"), lambda c: self._execute_plans(plans, c))
         else:
