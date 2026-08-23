@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from collections import Counter
 from datetime import datetime, timedelta
@@ -42,6 +43,14 @@ except ImportError:
     def mine_habits(*a, **k): return []
     def habit_to_rule(h): return {}
 
+# ── Performance budgets ─────────────────────────────
+TABLE_CAP = 250          # max rows rendered
+FEATURE_CAP = 5000       # max path-feature vectors kept
+SIM_CAP = 400            # similarity sweep candidate cap
+LIB_CAP = 300            # librarian preview file cap
+PROGRESS_HZ = 0.12       # min seconds between progress paints
+FILTER_DEBOUNCE = 0.15   # seconds
+
 CATEGORY_EMOJIS = {
     "image": "📸", "document": "📄", "video": "🎬", "audio": "🎵",
     "archive": "📦", "executable": "⚙️", "code": "💻", "spreadsheet": "📊",
@@ -68,9 +77,15 @@ def _entropy(counter: Counter) -> float:
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(x * x for x in b))
+    dot = 0.0
+    na = 0.0
+    nb = 0.0
+    for x, y in zip(a, b):
+        dot += x * y
+        na += x * x
+        nb += y * y
+    na = math.sqrt(na)
+    nb = math.sqrt(nb)
     if na == 0 or nb == 0:
         return 0.0
     return dot / (na * nb)
@@ -529,7 +544,6 @@ class CommandPaletteScreen(ModalScreen[str | None]):
 
 
 class ToolsScreen(ModalScreen[dict]):
-    """Returns a *request* dict; the app builds plans in a worker with progress."""
     CSS = _MODAL_BASE_CSS + """
     ToolsScreen { align: center middle; }
     .modal-dialog { width: 88; height: 46; }
@@ -836,7 +850,6 @@ class ShelvrApp(App[None]):
     .suggestion-card-actions { height: 3; margin-top: 1; margin-bottom: 1; }
     .suggestion-card-actions Button { width: 100%; height: 3; min-width: 12; margin-right: 1; background: #14141f; color: #c6c6d8; border: solid #34344a; }
     .suggestion-card-actions Button:hover { border: solid #b3f0b3; color: #b3f0b3; }
-    /* Progress row: bar + live label + cancel */
     #progress-row { height: 3; margin-top: 1; display: none; padding: 0; }
     #progress { width: 1fr; height: 1; margin-top: 1; }
     #progress-label { width: auto; min-width: 26; color: #b3f0b3; padding: 0 1; }
@@ -889,6 +902,8 @@ class ShelvrApp(App[None]):
         self._sort_column = 2
         self._sort_reverse = True
         self._highlighted_path: str | None = None
+        self._debounce = None
+        self._last_prog = 0.0
         self._cluster_map: dict[str, int] = {}
         self._anomaly_paths: set[str] = set()
         self._anomaly_scores: dict[str, float] = {}
@@ -961,7 +976,7 @@ class ShelvrApp(App[None]):
         self._update_toggles()
         self.query_one("#suggestions-list", Vertical).mount(Static("Run a scan to see smart suggestions."))
 
-    # ── Progress helpers (thread-safe) ─────────────────────────
+    # ── Progress helpers (thread-safe, throttled) ─────────────
     def _ui(self, fn) -> None:
         try:
             if threading.current_thread() is threading.main_thread():
@@ -976,9 +991,14 @@ class ShelvrApp(App[None]):
             self.query_one("#progress-row", Horizontal).styles.display = "block"
             self.query_one("#progress", ProgressBar).update(total=100, progress=0)
             self.query_one("#progress-label", Static).update(label)
+        self._last_prog = time.perf_counter()
         self._ui(_u)
 
     def progress_update(self, pct: float, label: str | None = None) -> None:
+        now = time.perf_counter()
+        if now - self._last_prog < PROGRESS_HZ:
+            return
+        self._last_prog = now
         def _u() -> None:
             self.query_one("#progress", ProgressBar).update(progress=max(0.0, min(100.0, pct)))
             if label is not None:
@@ -1199,7 +1219,7 @@ class ShelvrApp(App[None]):
             return
         self._build_plans_worker(request)
 
-    # ── Plan building worker (with progress) ──────────────────
+    # ── Plan building worker (progress + fixed attr refs) ─────
     def _build_plans_worker(self, request: dict) -> None:
         def work() -> None:
             worker = get_current_worker()
@@ -1222,7 +1242,7 @@ class ShelvrApp(App[None]):
                         for rule in self.settings.custom_rules:
                             m = rule.get("match", {})
                             if m.get("ext") and f.extension.lower() == m["ext"]:
-                                dest_dir = base / rule["dest"]
+                        dest_dir = base / rule["dest"]
                             elif m.get("token") and m["token"] in f.name.lower():
                                 dest_dir = base / rule["dest"]
                             if dest_dir: break
@@ -1236,7 +1256,7 @@ class ShelvrApp(App[None]):
                 elif tool == "librarian":
                     base = Path(request.get("base") or self.config.target_path).expanduser()
                     self.progress_show("🎵 Reading metadata…")
-                    plans = build_librarian_plans(files, base, self.settings.is_ignored, ml_engine=self.ml_engine)
+                    plans = build_librarian_plans(files[:LIB_CAP], base, self.settings.is_ignored, ml_engine=self.ml_engine)
                 elif tool == "dupes":
                     hash_map: dict[str, list[FileInfo]] = {}
                     for i, f in enumerate(files):
@@ -1263,15 +1283,17 @@ class ShelvrApp(App[None]):
                     except (TypeError, ValueError):
                         threshold = 0.85
                     seen = set()
-                    for i, a in enumerate(files):
+                    candidates = [f for f in files if not self.settings.is_ignored(f.path)][:SIM_CAP]
+                    m = max(len(candidates), 1)
+                    for i, a in enumerate(candidates):
                         if worker.is_cancelled: break
                         if i % 25 == 0:
-                            self.progress_update(i / n * 100, f"🔍 Comparing {i}/{n}")
-                        if a.path in seen or self._settings.is_ignored(a.path): continue
+                            self.progress_update(i / m * 100, f"🔍 Comparing {i}/{m}")
+                        if a.path in seen: continue
                         feat_a = self._file_features.get(a.path)
                         if feat_a is None: continue
-                        for b in files[i + 1:]:
-                            if b.path in seen or self._settings.is_ignored(b.path): continue
+                        for b in candidates[i + 1:]:
+                            if b.path in seen: continue
                             feat_b = self._file_features.get(b.path)
                             if feat_b is None: continue
                             if _cosine_similarity(feat_a, feat_b) >= threshold:
@@ -1327,7 +1349,7 @@ class ShelvrApp(App[None]):
             for i, plan in enumerate(plans):
                 if worker.is_cancelled or self._scan_cancel_event.is_set():
                     break
-                self.progress_update(i / n * 100, f"️ Executing {i + 1}/{n}")
+                self.progress_update(i / n * 100, f"⚙️ Executing {i + 1}/{n}")
                 try:
                     src = Path(plan["source"])
                     if not src.exists():
@@ -1410,7 +1432,8 @@ class ShelvrApp(App[None]):
         self.scan_result = None
         self._cluster_map, self._anomaly_paths = {}, set()
         self._anomaly_scores, self._confidence_map = {}, {}
-        self._cleanup_scores, self._anomaly_reasons, self._file_features = {}, {}, {}
+        self._cleanup_scores, self._anomaly_reasons = {}, {}
+        self._file_features = {}
         self._folder_entropy, self._folder_profile = 0.0, ""
         self._drift_delta, self._cluster_histogram = None, {}
         self._scan_cancel_event.clear()
@@ -1492,8 +1515,9 @@ class ShelvrApp(App[None]):
                 ext_counts = Counter(f.extension.lower() for f in result.files)
                 impl = getattr(self.ml_engine, "_impl", self.ml_engine) if self.ml_engine else None
                 has_detailed = impl is not None and hasattr(impl, "predict_detailed")
-                for f in result.files:
-                    file_features[f.path] = _extract_path_features(f.path)
+                for idx, f in enumerate(result.files):
+                    if idx < FEATURE_CAP:
+                        file_features[f.path] = _extract_path_features(f.path)
                     cid, score, conf = -1, 0.0, 0.5
                     if self.ml_engine and getattr(self.ml_engine, "is_available", False):
                         if has_detailed:
@@ -1611,7 +1635,7 @@ class ShelvrApp(App[None]):
                     pass
             self.call_from_thread(_c)
 
-    # ── Watchers ──
+    # ── Watchers (crash-proof) ──
     def watch_scan_result(self, result: ScanResult | None) -> None:
         if result is None:
             return
@@ -1646,7 +1670,12 @@ class ShelvrApp(App[None]):
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "filter-input":
             self._current_filter = event.value
-            self.refresh_table()
+            if self._debounce is not None:
+                try:
+                    self._debounce.stop()
+                except Exception:
+                    pass
+            self._debounce = self.set_timer(FILTER_DEBOUNCE, self.refresh_table)
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
         if event.data_table.id != "file-table":
@@ -1825,7 +1854,7 @@ class ShelvrApp(App[None]):
             sort_keys = {0: lambda f: f.name.lower(), 1: lambda f: f.size_mb, 2: lambda f: f.modified,
                          3: lambda f: f.category.lower(), 4: lambda f: self._confidence_map.get(f.path, 0.0)}
             files = sorted(files, key=sort_keys.get(self._sort_column, lambda f: f.modified), reverse=self._sort_reverse)
-        for fi in files[:300]:
+        for fi in files[:TABLE_CAP]:
             is_marked = fi.path in self.marked_for_deletion
             is_anomaly = fi.path in self._anomaly_paths
             prefix = "✓ " if is_marked else ""
@@ -1911,7 +1940,7 @@ class ShelvrApp(App[None]):
         if self._anomaly_paths:
             cards.append(("🧠 ML Anomalies", f"{len(self._anomaly_paths)} unusual files detected.", "suggest-anomalies", "Review Anomalies"))
         try:
-            lib_plans = build_librarian_plans(files[:500], self.config.target_path, self.settings.is_ignored, ml_engine=self.ml_engine)
+            lib_plans = build_librarian_plans(files[:LIB_CAP], self.config.target_path, self.settings.is_ignored, ml_engine=self.ml_engine)
         except Exception:
             lib_plans = []
         if lib_plans:
