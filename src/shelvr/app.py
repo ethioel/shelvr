@@ -44,12 +44,12 @@ except ImportError:
     def habit_to_rule(h): return {}
 
 # ── Performance budgets ─────────────────────────────
-TABLE_CAP = 250          # max rows rendered
-FEATURE_CAP = 5000       # max path-feature vectors kept
-SIM_CAP = 400            # similarity sweep candidate cap
-LIB_CAP = 300            # librarian preview file cap
-PROGRESS_HZ = 0.12       # min seconds between progress paints
-FILTER_DEBOUNCE = 0.15   # seconds
+TABLE_CAP = 250
+FEATURE_CAP = 5000
+SIM_CAP = 400
+LIB_CAP = 300
+PROGRESS_HZ = 0.12
+FILTER_DEBOUNCE = 0.15
 
 CATEGORY_EMOJIS = {
     "image": "📸", "document": "📄", "video": "🎬", "audio": "🎵",
@@ -976,7 +976,6 @@ class ShelvrApp(App[None]):
         self._update_toggles()
         self.query_one("#suggestions-list", Vertical).mount(Static("Run a scan to see smart suggestions."))
 
-    # ── Progress helpers (thread-safe, throttled) ─────────────
     def _ui(self, fn) -> None:
         try:
             if threading.current_thread() is threading.main_thread():
@@ -1021,7 +1020,6 @@ class ShelvrApp(App[None]):
         except Exception:
             pass
 
-    # ── Actions ──
     def action_command_palette(self) -> None:
         self.push_screen(CommandPaletteScreen(), self._handle_command)
 
@@ -1219,7 +1217,6 @@ class ShelvrApp(App[None]):
             return
         self._build_plans_worker(request)
 
-    # ── Plan building worker (progress + fixed attr refs) ─────
     def _build_plans_worker(self, request: dict) -> None:
         def work() -> None:
             worker = get_current_worker()
@@ -1242,10 +1239,11 @@ class ShelvrApp(App[None]):
                         for rule in self.settings.custom_rules:
                             m = rule.get("match", {})
                             if m.get("ext") and f.extension.lower() == m["ext"]:
-                        dest_dir = base / rule["dest"]
+                                dest_dir = base / rule["dest"]
                             elif m.get("token") and m["token"] in f.name.lower():
                                 dest_dir = base / rule["dest"]
-                            if dest_dir: break
+                            if dest_dir:
+                                break
                         if dest_dir is None:
                             dest_dir = base / format_category(f.category)
                         try:
@@ -1336,7 +1334,6 @@ class ShelvrApp(App[None]):
 
         self._busy_worker = self.run_worker(work, name="build_plans", thread=True)
 
-    # ── Plan execution (with progress) ────────────────────────
     def _execute_plans(self, plans: list[dict], confirmed: bool) -> None:
         if not confirmed:
             self.notify("Cancelled.", severity="information")
@@ -1385,7 +1382,6 @@ class ShelvrApp(App[None]):
 
         self._busy_worker = self.run_worker(do_work, name="execute_plans", thread=True)
 
-    # ── Undo worker (with progress) ───────────────────────────
     def run_undo_worker(self, ids: list[str]) -> None:
         def work() -> None:
             worker = get_current_worker()
@@ -1421,7 +1417,6 @@ class ShelvrApp(App[None]):
 
         self._busy_worker = self.run_worker(work, name="undo_worker", thread=True)
 
-    # ── Scanning (with progress) ──────────────────────────────
     def run_scan(self, use_ml: bool = False) -> Worker[None]:
         if self._busy_worker:
             self._scan_cancel_event.set()
@@ -1635,7 +1630,6 @@ class ShelvrApp(App[None]):
                     pass
             self.call_from_thread(_c)
 
-    # ── Watchers (crash-proof) ──
     def watch_scan_result(self, result: ScanResult | None) -> None:
         if result is None:
             return
@@ -1718,7 +1712,6 @@ class ShelvrApp(App[None]):
         else:
             self.marked_for_deletion = [*self.marked_for_deletion, path]
 
-    # ── Rendering ──
     def _render_inspector(self, file_info: FileInfo) -> None:
         size_bytes, created_str, perms = "?", "N/A", "???"
         try:
@@ -1966,7 +1959,6 @@ class ShelvrApp(App[None]):
             )
             suggestions_list.mount(card)
 
-    # ── Smart actions ──
     def _preview_archive_old(self) -> None:
         if not self.scan_result:
             self.notify("No scan data.", severity="warning")
@@ -1995,7 +1987,6 @@ class ShelvrApp(App[None]):
         self.show_only_anomalies = True
         self.notify(f"Showing {len(self._anomaly_paths)} anomalous files.", severity="information")
 
-    # ── Single file actions ──
     def open_selected(self) -> None:
         if self._highlighted_path: self._open_file(self._highlighted_path)
 
