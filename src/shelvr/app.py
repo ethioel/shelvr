@@ -1,4 +1,4 @@
-"""Main Textual TUI application for shelvr — v2.0."""
+"""Main Textual TUI application for shelvr — v2.0"""
 from __future__ import annotations
 
 import argparse
@@ -22,20 +22,8 @@ from textual.containers import Container, Grid, Horizontal, Vertical
 from textual.reactive import reactive
 from textual.screen import ModalScreen
 from textual.widgets import (
-    Button,
-    Collapsible,
-    DataTable,
-    DirectoryTree,
-    Footer,
-    Header,
-    Input,
-    Label,
-    ProgressBar,
-    Rule,
-    Static,
-    TabbedContent,
-    TabPane,
-    TextArea,
+    Button, Collapsible, DataTable, DirectoryTree, Footer, Header, Input, Label,
+    ProgressBar, Rule, Static, TabbedContent, TabPane, TextArea,
 )
 from rich.syntax import Syntax
 from textual.worker import Worker, get_current_worker
@@ -45,13 +33,7 @@ from shelvr.config import Config
 from shelvr.downloader import ModelDownloader
 from shelvr.scanner import FileScanner, FileInfo, ScanResult
 from shelvr.utils import format_size, setup_logging, truncate_name
-
-
-# ────────────────────────────────
-# Theme palette
-# ────────────────────────────────
-# BG #0f0f16  PANEL #12121b  RAISED #14141f  BORDER #34344a
-# GREEN #b3f0b3  PINK #e58e8e  TEXT #c6c6d8  MUTED #8a8aa3  AMBER #e5c07b
+from shelvr.librarian import build_librarian_plans, folder_health_score, mine_habits, habit_to_rule
 
 CATEGORY_EMOJIS = {
     "image": "📸", "document": "📄", "video": "🎬", "audio": "🎵",
@@ -99,28 +81,6 @@ def _extract_path_features(path: str) -> list[float]:
     ]
 
 
-def _time_period_label(dt: datetime) -> str:
-    today = datetime.now().date()
-    d = dt.date()
-    if d == today:
-        return "Today"
-    if d == today - timedelta(days=1):
-        return "Yesterday"
-    if d >= today - timedelta(days=7):
-        return "Last Week"
-    if d >= today - timedelta(days=30):
-        return "Last Month"
-    return "Older"
-
-
-def _time_period_order(label: str) -> int:
-    return {"Today": 0, "Yesterday": 1, "Last Week": 2, "Last Month": 3, "Older": 4}.get(label, 5)
-
-
-# ────────────────────────────────
-# Persistence
-# ────────────────────────────────
-
 class HistoryManager:
     def __init__(self, history_file: Path) -> None:
         self.history_file = history_file
@@ -148,9 +108,6 @@ class HistoryManager:
         self.save()
         return entry_id
 
-    def get_undoable(self) -> list[dict]:
-        return [e for e in reversed(self.entries) if not e.get("undone")]
-
     def get_all(self) -> list[dict]:
         return list(reversed(self.entries))
 
@@ -169,12 +126,10 @@ class HistoryManager:
         sources = entry.get("sources", [])
         dests = entry.get("dests", [])
         metadata = entry.get("metadata", {})
-
         if action == "scan":
             return True, "Scan entries don't need undo."
         if metadata.get("permanent"):
             return False, "Permanent deletions cannot be undone."
-
         if action in ("move", "archive", "rename"):
             if not sources or not dests:
                 return False, "Missing source/destination info."
@@ -191,18 +146,14 @@ class HistoryManager:
                 except Exception as exc:
                     results.append(f"❌ {cur.name}: {exc}")
             return True, "\n".join(results)
-
         if action == "delete":
             qfile = metadata.get("quarantine_file", "")
             qdir = metadata.get("quarantine", "")
             results = []
             for src in sources:
                 orig = Path(src)
-                if qfile:
-                    qpath = Path(qfile)
-                elif qdir:
-                    qpath = Path(qdir) / orig.name
-                else:
+                qpath = Path(qfile) if qfile else (Path(qdir) / orig.name if qdir else None)
+                if qpath is None:
                     return False, "No quarantine path recorded."
                 if not qpath.exists():
                     results.append(f"⚠️ {orig.name} not in quarantine")
@@ -214,7 +165,6 @@ class HistoryManager:
                 except Exception as exc:
                     results.append(f"❌ {orig.name}: {exc}")
             return True, "\n".join(results)
-
         return False, f"Cannot undo action: {action}"
 
     def to_report(self) -> str:
@@ -277,77 +227,23 @@ class AppSettings:
         self.save()
 
 
-# ────────────────────────────────
-# Shared modal CSS — Grid header prevents overflow, border/outline none removes outlines
-# ────────────────────────────────
-
 _MODAL_BASE_CSS = """
-.modal-dialog {
-    border: tall #e58e8e;
-    background: #12121b;
-    padding: 0;
-    overflow: hidden; /* Prevents any child from spilling outside the border */
-}
-.modal-header {
-    grid-size: 2;
-    grid-columns: 1fr 3; /* Title takes remaining space, close button takes exactly 3 cells */
-    height: 3;
-    background: #14141f;
-    border-bottom: solid #34344a;
-    padding: 0;
-}
-.modal-title {
-    height: 3;
-    content-align: left middle;
-    color: #b3f0b3;
-    text-style: bold;
-    padding: 0 1;
-}
-.modal-close {
-    width: 3;
-    min-width: 3;
-    max-width: 3;
-    height: 3;
-    padding: 0;
-    margin: 0;
-    border: none;      /* Removes Textual's default vertical/horizontal button borders */
-    outline: none;     /* Removes focus outline */
-    background: #e58e8e;
-    color: #0f0f16;
-    text-style: bold;
-    content-align: center middle;
-}
-.modal-close:hover, .modal-close:focus {
-    background: #f2b0b0;
-    border: none;
-    outline: none;
-}
-.modal-body {
-    padding: 1;
-    height: 1fr;
-    overflow-y: auto;
-}
-.modal-actions {
-    height: auto;
-    margin-top: 1;
-    grid-size: 1;
-    grid-gutter: 0;
-}
-.modal-actions Button {
-    width: 100%;
-}
+.modal-dialog { border: tall #e58e8e; background: #12121b; padding: 0; overflow: hidden; }
+.modal-header { grid-size: 2; grid-columns: 1fr 3; height: 3; background: #14141f; border-bottom: solid #34344a; padding: 0; }
+.modal-title { height: 3; content-align: left middle; color: #b3f0b3; text-style: bold; padding: 0 1; }
+.modal-close { width: 3; min-width: 3; max-width: 3; height: 3; padding: 0; margin: 0; border: none; outline: none; background: #e58e8e; color: #0f0f16; text-style: bold; content-align: center middle; }
+.modal-close:hover, .modal-close:focus { background: #f2b0b0; border: none; outline: none; }
+.modal-body { padding: 1; height: 1fr; overflow-y: auto; }
+.modal-actions { height: auto; margin-top: 1; grid-size: 1; grid-gutter: 0; }
+.modal-actions Button { width: 100%; }
 """
 
-
-# ────────────────────────────────
-# Modals
-# ────────────────────────────────
 
 class ConfirmDeleteScreen(ModalScreen[bool]):
     CSS = _MODAL_BASE_CSS + """
     ConfirmDeleteScreen { align: center middle; }
     .modal-dialog { width: 66; height: 12; }
-    .question { height: 1fr; width: 1fr; content-align: center middle; margin-bottom: 1; }
+    .question { height: 1fr; content-align: center middle; margin-bottom: 1; }
     """
 
     def __init__(self, count: int, total_size: float, safe_mode: bool) -> None:
@@ -438,11 +334,6 @@ class BrowseScreen(ModalScreen[Path]):
         except Exception:
             pass
 
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        candidate = Path(event.value).expanduser()
-        if candidate.exists() and candidate.is_dir():
-            self._selected_path = candidate.resolve()
-
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if "modal-close" in event.button.classes:
             self.dismiss(self.start_path)
@@ -451,10 +342,7 @@ class BrowseScreen(ModalScreen[Path]):
                 candidate = Path(self.query_one(".current-path", Input).value).expanduser()
             except Exception:
                 candidate = self._selected_path
-            if candidate.exists() and candidate.is_dir():
-                self.dismiss(candidate.resolve())
-            else:
-                self.dismiss(self._selected_path)
+            self.dismiss(candidate.resolve() if candidate.exists() and candidate.is_dir() else self._selected_path)
 
 
 class DryRunScreen(ModalScreen[bool]):
@@ -462,9 +350,7 @@ class DryRunScreen(ModalScreen[bool]):
     DryRunScreen { align: center middle; }
     .modal-dialog { width: 94; height: 42; }
     .dry-list { height: 1fr; background: #101016; border: solid #34344a; padding: 0 1; overflow-y: auto; margin-bottom: 1; }
-    .dry-move { color: #b3f0b3; }
-    .dry-delete { color: #e58e8e; }
-    .dry-archive { color: #e5c07b; }
+    .dry-move { color: #b3f0b3; } .dry-delete { color: #e58e8e; } .dry-archive { color: #e5c07b; }
     """
 
     def __init__(self, plans: list[dict], title: str = "Dry Run Preview") -> None:
@@ -483,8 +369,9 @@ class DryRunScreen(ModalScreen[bool]):
                     dest_path = Path(p.get("dest", ""))
                     dest_dir = p.get("dest_dir") or dest_path.parent.name or str(dest_path.parent)
                     exists = " ✅" if p.get("dest_exists") else ""
+                    via = " (ml)" if p.get("via") == "ml" else ""
                     if p.get("action") == "move":
-                        lines.append(f"[dry-move]📁 MOVE[/] {src} → 📂 {dest_dir}/{exists}")
+                        lines.append(f"[dry-move]📁 MOVE[/] {src} → 📂 {dest_dir}/{exists}{via}")
                     elif p.get("action") == "delete":
                         lines.append(f"[dry-delete]🗑️ DELETE[/] {src}")
                     elif p.get("action") == "archive":
@@ -535,9 +422,7 @@ class RelatedFilesScreen(ModalScreen[None]):
     RelatedFilesScreen { align: center middle; }
     .modal-dialog { width: 86; height: 42; }
     .rel-list { height: 1fr; background: #101016; border: solid #34344a; padding: 0 1; overflow-y: auto; }
-    .rel-high { color: #b3f0b3; }
-    .rel-mid { color: #e5c07b; }
-    .rel-low { color: #e58e8e; }
+    .rel-high { color: #b3f0b3; } .rel-mid { color: #e5c07b; } .rel-low { color: #e58e8e; }
     """
 
     def __init__(self, target_path: str, related: list[tuple[str, float]]) -> None:
@@ -574,6 +459,7 @@ class CommandPaletteScreen(ModalScreen[str | None]):
         ("scan", "🔄 Standard Scan", "Run a standard file scan"),
         ("scan_ml", "🧠 ML Scan", "Run ML-powered categorization scan"),
         ("cancel_scan", "⏹️ Cancel Scan", "Stop the current scan"),
+        ("librarian", "🎵 Media Librarian", "Regroup albums/series/books by metadata + ML"),
         ("show_anomalies", "⚠️ Show Anomalies Only", "Filter table to anomalous files"),
         ("show_uncertain", "❓ Show Uncertain Predictions", "Filter low-confidence files"),
         ("toggle_recursive", "🔍 Toggle Recursive Scan", "Switch deep / flat scan mode"),
@@ -603,8 +489,7 @@ class CommandPaletteScreen(ModalScreen[str | None]):
         q = event.value.lower()
         filtered = [(c, i, n) for c, i, n in self.COMMANDS if q in n.lower() or q in c.lower()]
         self.query_one(".cp-list", Static).update(
-            "\n".join(f"  {icon}  {name}" for _, icon, name in filtered) if filtered else "  No matches."
-        )
+            "\n".join(f"  {icon}  {name}" for _, icon, name in filtered) if filtered else "  No matches.")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         q = event.value.lower().strip().replace(" ", "_")
@@ -631,11 +516,13 @@ class ToolsScreen(ModalScreen[list[dict]]):
     .tool-input { margin-bottom: 1; }
     """
 
-    def __init__(self, scan_result, settings, target_path, cluster_map, anomaly_paths, cleanup_scores, file_features) -> None:
+    def __init__(self, scan_result, settings, target_path, cluster_map, anomaly_paths,
+                 cleanup_scores, file_features, ml_engine=None) -> None:
         super().__init__()
         self._scan, self._settings, self._target_path = scan_result, settings, target_path
         self._cluster_map, self._anomaly_paths = cluster_map, anomaly_paths
         self._cleanup_scores, self._file_features = cleanup_scores, file_features
+        self._ml = ml_engine
 
     def compose(self) -> ComposeResult:
         with Container(classes="modal-dialog"):
@@ -644,28 +531,32 @@ class ToolsScreen(ModalScreen[list[dict]]):
                 yield Button("✕", classes="modal-close")
             with Vertical(classes="modal-body"):
                 with Collapsible(title="📁 Smart Folder Mapping", collapsed=False):
-                    yield Static("Move files into emoji category subfolders.")
+                    yield Static("Move files into emoji category subfolders (learned rules first).")
                     yield Input(value=str(self._target_path), classes="tool-input smart-move-input")
-                    yield Button("Preview Move Plan", classes="preview-move-btn")
+                    yield Button("Preview Move Plan", id="preview-move-btn")
+                with Collapsible(title="🎵 Media Librarian (metadata + ML)", collapsed=True):
+                    yield Static("Regroup scattered albums/series/books; ML clusters fill gaps.")
+                    yield Input(value=str(self._target_path), classes="tool-input librarian-input")
+                    yield Button("Preview Collection Plan", id="preview-librarian-btn")
                 with Collapsible(title="🔄 Duplicate Sweeper (Hash)", collapsed=True):
                     yield Static("Find and remove exact duplicates (keeps newest).")
-                    yield Button("Preview Duplicates", classes="preview-dupes-btn")
+                    yield Button("Preview Duplicates", id="preview-dupes-btn")
                 with Collapsible(title="🔍 ML Similarity Sweeper", collapsed=True):
                     yield Static("Find similar files using ML feature vectors.")
                     yield Input(value="0.85", classes="tool-input sim-threshold-input")
-                    yield Button("Preview Similar Files", classes="preview-sim-btn")
+                    yield Button("Preview Similar Files", id="preview-sim-btn")
                 with Collapsible(title="📦 Smart Archiving", collapsed=True):
                     yield Static(f"Move files older than {self._settings.archive_days} days to archive.")
                     yield Input(value=self._settings.archive_path, classes="tool-input archive-path-input")
-                    yield Button("Preview Archive Plan", classes="preview-archive-btn")
+                    yield Button("Preview Archive Plan", id="preview-archive-btn")
                 with Collapsible(title="🧹 Smart Cleanup", collapsed=True):
                     yield Static("Auto-mark safest files for cleanup based on ML score.")
                     yield Input(value="10", classes="tool-input cleanup-count-input")
-                    yield Button("Preview Cleanup Plan", classes="preview-cleanup-btn")
+                    yield Button("Preview Cleanup Plan", id="preview-cleanup-btn")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        classes = event.button.classes
-        if "modal-close" in classes:
+        btn = event.button.id
+        if "modal-close" in event.button.classes:
             self.dismiss([])
             return
         if not self._scan:
@@ -674,21 +565,36 @@ class ToolsScreen(ModalScreen[list[dict]]):
 
         plans: list[dict] = []
 
-        if "preview-move-btn" in classes:
+        if btn == "preview-move-btn":
             base = Path(self.query_one(".smart-move-input", Input).value.strip() or self._target_path).expanduser()
             for f in self._scan.files:
                 if self._settings.is_ignored(f.path):
                     continue
-                cat_dir = base / format_category(f.category)
-                dest = cat_dir / f.name
+                dest_dir = None
+                for rule in self._settings.custom_rules:
+                    m = rule.get("match", {})
+                    if m.get("ext") and f.extension.lower() == m["ext"]:
+                        dest_dir = base / rule["dest"]
+                    elif m.get("token") and m["token"] in f.name.lower():
+                        dest_dir = base / rule["dest"]
+                    if dest_dir:
+                        break
+                if dest_dir is None:
+                    dest_dir = base / format_category(f.category)
+                dest = dest_dir / f.name
                 try:
-                    if Path(f.path).resolve().parent == cat_dir.resolve():
+                    if Path(f.path).resolve().parent == dest_dir.resolve():
                         continue
                 except Exception:
                     pass
-                plans.append({"action": "move", "source": f.path, "dest": str(dest), "dest_dir": cat_dir.name, "dest_exists": cat_dir.exists()})
+                plans.append({"action": "move", "source": f.path, "dest": str(dest),
+                              "dest_dir": dest_dir.name, "dest_exists": dest_dir.exists()})
 
-        elif "preview-dupes-btn" in classes:
+        elif btn == "preview-librarian-btn":
+            base = Path(self.query_one(".librarian-input", Input).value.strip() or self._target_path).expanduser()
+            plans = build_librarian_plans(self._scan.files, base, self._settings.is_ignored, ml_engine=self._ml)
+
+        elif btn == "preview-dupes-btn":
             hash_map: dict[str, list[FileInfo]] = {}
             for f in self._scan.files:
                 h = f.hash
@@ -705,7 +611,7 @@ class ToolsScreen(ModalScreen[list[dict]]):
                     for old in sorted(group, key=lambda x: x.modified)[:-1]:
                         plans.append({"action": "delete", "source": old.path})
 
-        elif "preview-sim-btn" in classes:
+        elif btn == "preview-sim-btn":
             try:
                 threshold = float(self.query_one(".sim-threshold-input", Input).value or 0.85)
             except ValueError:
@@ -725,19 +631,21 @@ class ToolsScreen(ModalScreen[list[dict]]):
                     if feat_b is None:
                         continue
                     if _cosine_similarity(feat_a, feat_b) >= threshold:
-                        plans.append({"action": "delete", "source": b.path, "metadata": {"reason": f"ML similar to {Path(a.path).name}"}})
+                        plans.append({"action": "delete", "source": b.path,
+                                      "metadata": {"reason": f"ML similar to {Path(a.path).name}"}})
                         seen.add(b.path)
                         break
 
-        elif "preview-archive-btn" in classes:
+        elif btn == "preview-archive-btn":
             archive_root = Path(self.query_one(".archive-path-input", Input).value).expanduser()
             cutoff = datetime.now() - timedelta(days=self._settings.archive_days)
             for f in self._scan.files:
                 if f.modified < cutoff and not self._settings.is_ignored(f.path):
                     cat_dir = archive_root / format_category(f.category)
-                    plans.append({"action": "archive", "source": f.path, "dest": str(cat_dir / f.name), "dest_dir": cat_dir.name, "dest_exists": cat_dir.exists()})
+                    plans.append({"action": "archive", "source": f.path, "dest": str(cat_dir / f.name),
+                                  "dest_dir": cat_dir.name, "dest_exists": cat_dir.exists()})
 
-        elif "preview-cleanup-btn" in classes:
+        elif btn == "preview-cleanup-btn":
             try:
                 top_n = int(self.query_one(".cleanup-count-input", Input).value or 10)
             except ValueError:
@@ -836,7 +744,6 @@ class HistoryScreen(ModalScreen[None]):
                     yield Button("Yesterday", classes="filter-btn filter-yesterday")
                     yield Button("Last Week", classes="filter-btn filter-week")
                     yield Button("Last Month", classes="filter-btn filter-month")
-
                 table = DataTable(id="history-table")
                 table.cursor_type = "row"
                 table.add_column("✓", key="sel")
@@ -846,7 +753,6 @@ class HistoryScreen(ModalScreen[None]):
                 table.add_column("Files", key="files")
                 table.add_column("Status", key="status")
                 yield table
-
                 with Grid(classes="modal-actions"):
                     yield Button("☑ Select All", classes="select-all-btn")
                     yield Button("↩️ Undo Selected", variant="primary", classes="undo-btn")
@@ -861,19 +767,16 @@ class HistoryScreen(ModalScreen[None]):
         table.clear()
         self._row_keys = []
         self._selected = set()
-
         entries = self._history.get_all()
         if self._filter != "All":
             filtered = []
             for e in entries:
                 try:
-                    dt = datetime.fromisoformat(e["timestamp"])
-                    if _time_period_label(dt) == self._filter:
+                    if _time_period_label(datetime.fromisoformat(e["timestamp"])) == self._filter:
                         filtered.append(e)
                 except Exception:
                     continue
             entries = filtered
-
         groups: dict[str, list[dict]] = {}
         for entry in entries:
             try:
@@ -881,18 +784,14 @@ class HistoryScreen(ModalScreen[None]):
             except Exception:
                 dt = datetime.now()
             groups.setdefault(_time_period_label(dt), []).append(entry)
-
         for label in sorted(groups.keys(), key=_time_period_order):
             table.add_row("", f"[bold #b3f0b3]── {label} ──[/]", "", "", "", "", key=f"__header_{label}")
             for entry in groups[label]:
                 dt = datetime.fromisoformat(entry["timestamp"])
                 self._row_keys.append(entry["id"])
-                table.add_row(
-                    "", dt.strftime("%Y-%m-%d"), dt.strftime("%H:%M"),
-                    entry["action"].upper(), str(len(entry.get("sources", []))),
-                    "↩️ Undone" if entry.get("undone") else "✅ Done",
-                    key=entry["id"],
-                )
+                table.add_row("", dt.strftime("%Y-%m-%d"), dt.strftime("%H:%M"),
+                              entry["action"].upper(), str(len(entry.get("sources", []))),
+                              "↩️ Undone" if entry.get("undone") else "✅ Done", key=entry["id"])
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         if event.data_table.id != "history-table":
@@ -928,8 +827,7 @@ class HistoryScreen(ModalScreen[None]):
             return
         if "select-all-btn" in classes:
             table = self.query_one("#history-table", DataTable)
-            all_selected = len(self._selected) == len(self._row_keys) and self._row_keys
-            if all_selected:
+            if len(self._selected) == len(self._row_keys) and self._row_keys:
                 self._selected.clear()
                 for key in self._row_keys:
                     table.update_cell(key, "sel", "")
@@ -951,7 +849,6 @@ class HistoryScreen(ModalScreen[None]):
             dest = Path.home() / f"shelvr_report_{datetime.now():%Y%m%d_%H%M%S}.csv"
             dest.write_text(self._history.to_report(), encoding="utf-8")
             self.app.notify(f"Report saved to {dest.name}", severity="information")
-            return
 
     def _perform_undo_selected(self) -> None:
         results = []
@@ -972,7 +869,6 @@ class HistoryScreen(ModalScreen[None]):
                 results.append(f"✅ {entry_id}:\n{msg}")
             else:
                 results.append(f"❌ {entry_id}: {msg}")
-
         summary = "\n".join(results[:10])
         if len(results) > 10:
             summary += f"\n... and {len(results) - 10} more"
@@ -988,50 +884,51 @@ class HistoryScreen(ModalScreen[None]):
             self._populate_table()
 
 
-# ────────────────────────────────
-# Main App — three-pane bento layout
-# ────────────────────────────────
+def _time_period_label(dt: datetime) -> str:
+    today = datetime.now().date()
+    d = dt.date()
+    if d == today:
+        return "Today"
+    if d == today - timedelta(days=1):
+        return "Yesterday"
+    if d >= today - timedelta(days=7):
+        return "Last Week"
+    if d >= today - timedelta(days=30):
+        return "Last Month"
+    return "Older"
+
+
+def _time_period_order(label: str) -> int:
+    return {"Today": 0, "Yesterday": 1, "Last Week": 2, "Last Month": 3, "Older": 4}.get(label, 5)
+
 
 class ShelvrApp(App[None]):
     CSS = """
     Screen { background: #0f0f16; }
-
-    /* Header / Footer status bars */
     Header { background: #0f0f16; border-bottom: solid #e58e8e; color: #c6c6d8; }
     HeaderTitle { color: #c6c6d8; text-style: bold; }
     HeaderClock { color: #e58e8e; }
     Footer { background: #0f0f16; color: #8a8aa3; }
     Footer .key--key { background: #b3f0b3; color: #0f0f16; text-style: bold; padding: 0 1; }
     Footer .key--description { color: #8a8aa3; }
-
-    /* Toolbar */
     #toolbar { height: auto; padding: 0 1; background: #0f0f16; border-bottom: solid #34344a; }
     #toolbar Button { min-width: 12; margin-right: 1; background: #14141f; color: #c6c6d8; border: solid #34344a; }
     #toolbar Button:hover { background: #1a1a26; border: solid #e58e8e; color: #e58e8e; }
-
     #bento-grid { height: 1fr; }
-
-    /* Left pane */
     #file-pane { width: 40%; min-width: 32; background: #12121b; border-right: solid #34344a; padding: 1; }
     #file-pane:focus-within { border-right: solid #e58e8e; }
     #file-pane Label { color: #b3f0b3; text-style: bold; margin-bottom: 1; }
     #filter-input { margin-bottom: 1; background: #101016; border: solid #34344a; color: #c6c6d8; }
     #filter-input:focus { border: solid #e58e8e; }
-
-    /* ◯/● switch toggles */
     #toggle-row { height: 3; margin-bottom: 1; }
     .toggle-btn { width: 1fr; height: 3; margin-right: 1; background: #14141f; color: #8a8aa3; border: solid #34344a; }
     .toggle-btn:hover { border: solid #e58e8e; color: #c6c6d8; }
     .toggle-on { background: #b3f0b3; color: #0f0f16; border: none; text-style: bold; }
     .toggle-on:hover { background: #c8f7c8; color: #0f0f16; }
-
-    /* DataTable */
     DataTable { height: 1fr; background: #101016; color: #c6c6d8; border: none; }
     DataTable > .datatable--header { background: #1a1a24; color: #b3f0b3; text-style: bold; }
     DataTable > .datatable--cursor { background: #b3f0b3; color: #0f0f16; text-style: bold; }
     DataTable > .datatable--hover { background: #22222e; }
-
-    /* Inspector */
     #inspector-pane { width: 35%; min-width: 30; background: #12121b; border-right: solid #34344a; padding: 1; overflow-y: auto; }
     #inspector-pane:focus-within { border-right: solid #e58e8e; }
     #brand-label { color: #b3f0b3; text-style: bold; text-align: left; padding: 0 1; }
@@ -1042,7 +939,6 @@ class ShelvrApp(App[None]):
     #profile-badge { color: #b3f0b3; text-style: bold; margin: 0 1 1 1; }
     #profile-badge.chaotic { color: #e58e8e; }
     #profile-badge.mixed { color: #e5c07b; }
-
     TabbedContent { height: 1fr; }
     TabbedContent > .tabbed-content { background: #12121b; border: solid #34344a; }
     TabPane { padding: 0; }
@@ -1051,37 +947,25 @@ class ShelvrApp(App[None]):
     Tabs > .tabs--tab { background: #14141f; color: #8a8aa3; border: solid #34344a; }
     Tabs > .tabs--tab:hover { color: #c6c6d8; border: solid #e58e8e; }
     Tabs > .tabs--tab-active { background: #b3f0b3; color: #0f0f16; text-style: bold; border: none; }
-
-    /* Context rail */
     #context-rail { width: 25%; min-width: 24; background: #12121b; padding: 1; overflow-y: auto; }
     #context-rail .rail-title { color: #b3f0b3; text-style: bold; margin-bottom: 1; }
-
     #action-rail { grid-size: 2; grid-gutter: 1 1; margin-top: 1; height: auto; }
     #action-rail Button { width: 100%; min-width: 8; margin-bottom: 0; height: 3; background: #14141f; color: #c6c6d8; border: solid #34344a; }
     #action-rail Button:hover { border: solid #e58e8e; color: #e58e8e; background: #1a1a26; }
-
     .suggestion-card { background: #12121b; border: solid #34344a; padding: 0 1; margin-bottom: 1; }
     .suggestion-card-title { color: #b3f0b3; text-style: bold; }
     .suggestion-card-desc { color: #8a8aa3; }
     .suggestion-card-actions { height: 3; margin-top: 1; margin-bottom: 1; }
     .suggestion-card-actions Button { width: 100%; height: 3; min-width: 12; margin-right: 1; background: #14141f; color: #c6c6d8; border: solid #34344a; }
     .suggestion-card-actions Button:hover { border: solid #b3f0b3; color: #b3f0b3; }
-
-    /* Progress window */
     #progress-row { height: 3; margin-top: 1; display: none; border: tall #e58e8e; padding: 0 1; }
     #progress { width: 1fr; height: 1; margin-top: 1; }
-    ProgressBar > .bar--container { background: #22222e; }
-    ProgressBar > .bar--bar { background: #b3f0b3; }
     #cancel-scan-btn { margin-left: 1; }
-
-    /* Buttons */
     Button { height: 3; min-width: 10; padding: 0 1; margin: 0; background: #14141f; color: #c6c6d8; border: solid #34344a; }
     Button:hover { background: #1a1a26; border: solid #e58e8e; color: #e58e8e; }
     Button:focus { background: #1a1a26; border: solid #e58e8e; }
-
-    .modal-close, #cancel-scan-btn { width: 3; min-width: 3; max-width: 3; height: 3; padding: 0; margin: 0; border: none; background: #e58e8e; color: #0f0f16; text-style: bold; }
-    .modal-close:hover, #cancel-scan-btn:hover { background: #f2b0b0; color: #0f0f16; }
-
+    .modal-close, #cancel-scan-btn { width: 3; min-width: 3; max-width: 3; height: 3; padding: 0; margin: 0; border: none; outline: none; background: #e58e8e; color: #0f0f16; text-style: bold; }
+    .modal-close:hover, #cancel-scan-btn:hover { background: #f2b0b0; }
     .danger { border: solid #e58e8e; color: #e58e8e; background: #14141f; }
     .danger:hover { background: #e58e8e; color: #0f0f16; }
     .ml-btn { border: solid #b3f0b3; color: #b3f0b3; background: #14141f; }
@@ -1094,6 +978,7 @@ class ShelvrApp(App[None]):
         ("q", "quit", "Quit"), ("ctrl+k", "command_palette", "Command"), ("ctrl+x", "cancel_scan", "Cancel Scan"),
         ("r", "scan", "Rescan"), ("R", "scan_ml", "ML Scan"), ("f", "focus_filter", "Filter"), ("/", "focus_filter", ""),
         ("b", "browse", "Browse"), ("t", "tools", "Tools"), ("s", "settings", "Settings"), ("h", "history", "History"),
+        ("L", "librarian", "Librarian"),
         ("o", "open_selected", "Open"), ("e", "reveal_selected", "Reveal"), ("d", "delete_selected", "Delete"),
         ("m", "move_selected_to_category", "Move"), ("x", "toggle_mark", "Mark"), ("c", "toggle_cluster_view", "Clusters"),
         ("a", "show_anomalies_only", "Anomalies"), ("u", "show_uncertain_only", "Uncertain"),
@@ -1111,23 +996,19 @@ class ShelvrApp(App[None]):
         super().__init__()
         self.config = config or Config.from_env()
         self.logger = setup_logging(self.config.log_level)
-
         data_dir = self.config.models_dir.parent
         self.history = HistoryManager(data_dir / "history.json")
         self.settings = AppSettings(data_dir / "settings.json")
-
         self.scanner: FileScanner | None = None
         self.ml_engine: MLEngine | None = None
-
         self._scan_worker: Worker | None = None
         self._scan_cancel_event = threading.Event()
         self._scan_cache: dict[str, tuple[float, int, str]] = {}
-
+        self._habits: list[dict] = []
         self._current_filter = ""
         self._sort_column = 2
         self._sort_reverse = True
         self._highlighted_path: str | None = None
-
         self._cluster_map: dict[str, int] = {}
         self._anomaly_paths: set[str] = set()
         self._anomaly_scores: dict[str, float] = {}
@@ -1142,7 +1023,6 @@ class ShelvrApp(App[None]):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
-
         with Horizontal(id="toolbar"):
             yield Button("🔄 Scan", variant="primary", id="scan-btn")
             yield Button("🧠 ML Scan", id="ml-btn", classes="ml-btn")
@@ -1152,9 +1032,7 @@ class ShelvrApp(App[None]):
             yield Button("📁 Browse", id="browse-btn")
             yield Button("🔀 Clusters", id="cluster-toggle-btn")
             yield Button("⌘ Cmd", id="cmd-btn")
-
         with Horizontal(id="bento-grid"):
-            # ── Pane 1: Files ──
             with Vertical(id="file-pane"):
                 yield Label("📂 Files")
                 yield Input(placeholder="Filter files...", id="filter-input")
@@ -1162,8 +1040,6 @@ class ShelvrApp(App[None]):
                     yield Button("🔍 Deep Scan  ◯ OFF", id="recursive-toggle", classes="toggle-btn")
                     yield Button("🛡 Safe Delete  ● ON", id="safe-toggle", classes="toggle-btn toggle-on")
                 yield DataTable(id="file-table")
-
-            # ── Pane 2: Inspector ──
             with Vertical(id="inspector-pane"):
                 yield Label("📦 shelvr v2.0  |  The Intelligent File Butler", id="brand-label")
                 yield Horizontal(id="path-breadcrumbs")
@@ -1175,8 +1051,6 @@ class ShelvrApp(App[None]):
                         yield Static("", id="inspector-preview")
                     with TabPane("🧠 ML Intelligence"):
                         yield Static("", id="inspector-ml")
-
-            # ── Pane 3: Dashboard ──
             with Vertical(id="context-rail"):
                 yield Label("📊 Dashboard", classes="rail-title")
                 yield Static("", id="stats-content")
@@ -1189,7 +1063,6 @@ class ShelvrApp(App[None]):
                 with Horizontal(id="progress-row"):
                     yield ProgressBar(total=100, id="progress")
                     yield Button("✕", id="cancel-scan-btn", variant="error")
-
         yield Footer()
 
     def on_mount(self) -> None:
@@ -1199,32 +1072,26 @@ class ShelvrApp(App[None]):
         table.zebra_stripes = True
         table.fixed_columns = 1
         table.focus()
-
         model_path = self.config.models_dir / "shelvr_stacker.joblib"
         if model_path.exists():
             self.ml_engine = MLEngine(model_path, self.logger)
-
         self._update_breadcrumbs()
         self._update_action_rail()
         self._update_toggles()
         self.query_one("#suggestions-list", Vertical).mount(Static("Run a scan to see smart suggestions."))
-
-    # ── ◯/● switch toggles ───────────────────
 
     def _update_toggles(self) -> None:
         try:
             rec = self.query_one("#recursive-toggle", Button)
             rec.label = f"🔍 Deep Scan  {'● ON' if self.recursive_scan else '◯ OFF'}"
             rec.set_class(self.recursive_scan, "toggle-on")
-
             safe = self.query_one("#safe-toggle", Button)
             safe.label = f"🛡 Safe Delete  {'● ON' if self.safe_mode else '◯ OFF'}"
             safe.set_class(self.safe_mode, "toggle-on")
         except Exception:
             pass
 
-    # ── Actions ──────────────────────────────
-
+    # ── Actions ──
     def action_command_palette(self) -> None:
         self.push_screen(CommandPaletteScreen(), self._handle_command)
 
@@ -1235,6 +1102,7 @@ class ShelvrApp(App[None]):
             "scan": lambda: self.run_scan(use_ml=False),
             "scan_ml": lambda: self.run_scan(use_ml=True),
             "cancel_scan": self.action_cancel_scan,
+            "librarian": self.action_librarian,
             "show_anomalies": lambda: setattr(self, "show_only_anomalies", not self.show_only_anomalies),
             "show_uncertain": lambda: setattr(self, "show_only_uncertain", not self.show_only_uncertain),
             "toggle_recursive": lambda: setattr(self, "recursive_scan", not self.recursive_scan),
@@ -1255,12 +1123,24 @@ class ShelvrApp(App[None]):
     def action_focus_filter(self) -> None: self.query_one("#filter-input", Input).focus()
     def action_browse(self) -> None: self.open_browse_screen()
 
+    def action_librarian(self) -> None:
+        if not self.scan_result:
+            self.notify("No scan data.", severity="warning")
+            return
+        plans = build_librarian_plans(self.scan_result.files, self.config.target_path,
+                                      self.settings.is_ignored, ml_engine=self.ml_engine)
+        if plans:
+            self.push_screen(DryRunScreen(plans, title="🎵 Media Librarian"),
+                             lambda c: self._execute_plans(plans, c))
+        else:
+            self.notify("No regroupable collections found.", severity="information")
+
     def action_tools(self) -> None:
-        self.push_screen(
-            ToolsScreen(self.scan_result, self.settings, self.config.target_path,
-                        self._cluster_map, self._anomaly_paths, self._cleanup_scores, self._file_features),
-            self._handle_tool_plan,
-        )
+        self.push_screen(ToolsScreen(
+            self.scan_result, self.settings, self.config.target_path,
+            self._cluster_map, self._anomaly_paths, self._cleanup_scores, self._file_features,
+            ml_engine=self.ml_engine,
+        ), self._handle_tool_plan)
 
     def action_settings(self) -> None: self.push_screen(SettingsScreen(self.settings))
     def action_history(self) -> None: self.push_screen(HistoryScreen(self.history))
@@ -1321,61 +1201,34 @@ class ShelvrApp(App[None]):
                 pass
         self.notify("Cancelling scan...", severity="warning", timeout=3)
 
-    # ── UI builders ──────────────────────────
-
     def _update_breadcrumbs(self) -> None:
         container = self.query_one("#path-breadcrumbs", Horizontal)
         container.remove_children()
-        container.styles.height = 3
-
         parts = list(self.config.target_path.parts)
-        if not parts:
-            return
-
         for i, part in enumerate(parts):
             btn = Button(part, classes="breadcrumb-btn")
             btn.path_index = i
-            btn.styles.width = "auto"
-            btn.styles.min_width = 3
-            btn.styles.height = 3
-            btn.styles.background = "transparent"
-            btn.styles.border = "none"
-            btn.styles.padding = (0, 1)
-            btn.styles.margin = (0, 0, 0, 0)
             if i == len(parts) - 1:
                 btn.styles.color = "#b3f0b3"
                 btn.styles.text_style = "bold"
-            else:
-                btn.styles.color = "#8a8aa3"
             container.mount(btn)
             if i < len(parts) - 1:
                 sep = Static(">", classes="breadcrumb-sep")
-                sep.styles.color = "#34344a"
-                sep.styles.margin = (0, 0, 0, 0)
-                sep.styles.height = 3
                 container.mount(sep)
-
-    def _update_action_rail(self) -> None:
-        rail = self.query_one("#action-rail", Grid)
-        rail.remove_children()
-        if self._highlighted_path is not None:
-            rail.mount(Button("🚀 Open", classes="rail-btn rail-open", variant="primary"))
-            rail.mount(Button("📂 Reveal", classes="rail-btn rail-reveal"))
-            rail.mount(Button("✏️ Rename", classes="rail-btn rail-rename"))
-            rail.mount(Button("🗑️ Delete", classes="rail-btn rail-delete danger"))
-            rail.mount(Button("📁 Move", classes="rail-btn rail-move"))
-            rail.mount(Button("🔍 Similar", classes="rail-btn rail-similar ml-btn"))
-            is_marked = self._highlighted_path in self.marked_for_deletion
-            rail.mount(Button("✓ Unmark" if is_marked else "✗ Mark", classes="rail-btn rail-mark"))
-        else:
-            rail.mount(Button("🧹 Cleanup", classes="rail-btn rail-cleanup ml-btn"))
-            rail.mount(Button("📦 Archive", classes="rail-btn rail-archive"))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if isinstance(self.screen, ModalScreen):
             return
-
         classes = event.button.classes
+
+        for c in classes:
+            if c.startswith("suggest-adopt-"):
+                idx = int(c.rsplit("-", 1)[1])
+                if idx < len(self._habits):
+                    self.settings.custom_rules.append(habit_to_rule(self._habits[idx]))
+                    self.settings.save()
+                    self.notify("Rule adopted — Smart Folder Mapping will use it.", severity="information")
+                return
 
         if "breadcrumb-btn" in classes:
             idx = getattr(event.button, "path_index", None)
@@ -1389,7 +1242,6 @@ class ShelvrApp(App[None]):
             return
 
         btn = event.button.id
-
         if btn == "recursive-toggle":
             self.recursive_scan = not self.recursive_scan
             return
@@ -1422,6 +1274,22 @@ class ShelvrApp(App[None]):
         elif "suggest-mapping" in classes: self.action_tools()
         elif "suggest-sweeper" in classes: self.action_tools()
         elif "suggest-anomalies" in classes: self.show_only_anomalies = True
+
+    def _update_action_rail(self) -> None:
+        rail = self.query_one("#action-rail", Grid)
+        rail.remove_children()
+        if self._highlighted_path is not None:
+            rail.mount(Button("🚀 Open", classes="rail-btn rail-open", variant="primary"))
+            rail.mount(Button("📂 Reveal", classes="rail-btn rail-reveal"))
+            rail.mount(Button("✏️ Rename", classes="rail-btn rail-rename"))
+            rail.mount(Button("🗑️ Delete", classes="rail-btn rail-delete danger"))
+            rail.mount(Button("📁 Move", classes="rail-btn rail-move"))
+            rail.mount(Button("🔍 Similar", classes="rail-btn rail-similar ml-btn"))
+            is_marked = self._highlighted_path in self.marked_for_deletion
+            rail.mount(Button("✓ Unmark" if is_marked else "✗ Mark", classes="rail-btn rail-mark"))
+        else:
+            rail.mount(Button("🧹 Cleanup", classes="rail-btn rail-cleanup ml-btn"))
+            rail.mount(Button("📦 Archive", classes="rail-btn rail-archive"))
 
     def _handle_tool_plan(self, plans: list[dict]) -> None:
         if not plans:
@@ -1469,8 +1337,7 @@ class ShelvrApp(App[None]):
                             dest = self._unique_dest(quarantine / src.name)
                             shutil.move(str(src), str(dest))
                             self.history.add("delete", [str(src)], metadata={
-                                "safe_mode": True, "quarantine": str(quarantine), "quarantine_file": str(dest),
-                            })
+                                "safe_mode": True, "quarantine": str(quarantine), "quarantine_file": str(dest)})
                         else:
                             src.unlink(missing_ok=True)
                             self.history.add("delete", [str(src)], metadata={"safe_mode": False, "permanent": True})
@@ -1484,13 +1351,11 @@ class ShelvrApp(App[None]):
                     self.run_scan(use_ml=False)
                 except Exception:
                     pass
-
             self.call_from_thread(_finish)
 
         self.run_worker(do_work, name="execute_plans", thread=True)
 
-    # ── Scanning ─────────────────────────────
-
+    # ── Scanning ──
     def run_scan(self, use_ml: bool = False) -> Worker[None]:
         if self._scan_worker:
             self._scan_cancel_event.set()
@@ -1498,23 +1363,19 @@ class ShelvrApp(App[None]):
                 self._scan_worker.cancel()
             except Exception:
                 pass
-
         self.scan_result = None
         self._cluster_map, self._anomaly_paths = {}, set()
         self._anomaly_scores, self._confidence_map = {}, {}
         self._cleanup_scores, self._anomaly_reasons, self._file_features = {}, {}, {}
         self._folder_entropy, self._folder_profile = 0.0, ""
         self._drift_delta, self._cluster_histogram = None, {}
-
         self._scan_cancel_event.clear()
         self.refresh_table()
-
         progress_row = self.query_one("#progress-row", Horizontal)
         progress_row.styles.display = "block"
         progress = self.query_one("#progress", ProgressBar)
         progress.update(total=100, progress=0)
         self.query_one("#stats-content", Static).update("⏳ Scanning...")
-
         self._scan_worker = self.run_worker(
             partial(self._scan_folder, use_ml=use_ml, recursive=self.recursive_scan),
             name="scan_folder", thread=True,
@@ -1552,7 +1413,6 @@ class ShelvrApp(App[None]):
 
         try:
             target = self.config.target_path
-
             if worker.is_cancelled or self._scan_cancel_event.is_set():
                 set_status("⏹️ Scan cancelled.")
                 return
@@ -1567,28 +1427,21 @@ class ShelvrApp(App[None]):
                 return
 
             scanner_kwargs = dict(
-                target_path=self.config.target_path,
-                logger=self.logger,
+                target_path=self.config.target_path, logger=self.logger,
                 ml_engine=self.ml_engine if use_ml else None,
                 enable_hashing=self.config.enable_hashing,
             )
             try:
-                scanner = FileScanner(
-                    **scanner_kwargs,
-                    extra_ignore_patterns=self.settings.ignore_patterns,
-                    incremental_cache=self._scan_cache,
-                    profile="standard" if use_ml else "quick",
-                )
+                scanner = FileScanner(**scanner_kwargs, extra_ignore_patterns=self.settings.ignore_patterns,
+                                      incremental_cache=self._scan_cache,
+                                      profile="standard" if use_ml else "quick")
             except TypeError:
                 scanner = FileScanner(**scanner_kwargs)
 
             scan_kwargs = dict(use_ml=use_ml, progress_callback=update_progress, recursive=recursive)
             try:
-                result = scanner.scan(
-                    **scan_kwargs,
-                    cancel_event=self._scan_cancel_event,
-                    is_cancelled=lambda: worker.is_cancelled or self._scan_cancel_event.is_set(),
-                )
+                result = scanner.scan(**scan_kwargs, cancel_event=self._scan_cancel_event,
+                                      is_cancelled=lambda: worker.is_cancelled or self._scan_cancel_event.is_set())
             except TypeError:
                 result = scanner.scan(**scan_kwargs)
 
@@ -1607,12 +1460,9 @@ class ShelvrApp(App[None]):
             anomaly_reasons: dict[str, list[str]] = {}
             file_features: dict[str, list[float]] = {}
             cluster_histogram: Counter = Counter()
+            category_counts: Counter = Counter(f.category for f in result.files)
 
             if result.files:
-                category_counts = getattr(result, "category_counts", None)
-                if not category_counts:
-                    category_counts = Counter(f.category for f in result.files)
-
                 total = len(result.files) or 1
                 avg_depth = sum(len(Path(f.path).parts) for f in result.files) / total
                 avg_name_len = sum(len(f.name) for f in result.files) / total
@@ -1624,7 +1474,6 @@ class ShelvrApp(App[None]):
                 for f in result.files:
                     file_features[f.path] = _extract_path_features(f.path)
                     cid, score, conf = -1, 0.0, 0.5
-
                     if self.ml_engine and getattr(self.ml_engine, "is_available", False):
                         if has_detailed:
                             try:
@@ -1643,20 +1492,16 @@ class ShelvrApp(App[None]):
                                 score = self.ml_engine.get_anomaly_score(f.path)
                             except Exception:
                                 cid, score = -1, 0.0
-
                     cat_ratio = category_counts.get(f.category, 0) / total
                     if conf <= 0.0:
                         conf = max(0.0, min(1.0, 1.0 - (score / 3.0) + (cat_ratio * 0.3)))
-
                     clusters[f.path] = cid
                     anomaly_scores[f.path] = score
                     confidence[f.path] = conf
                     cluster_histogram[cid] += 1
-
                     age_days = getattr(f, "age_days", (datetime.now() - f.modified).days)
                     rarity = 1.0 - cat_ratio
                     cleanup_scores[f.path] = min(100.0, (score * 20) + (age_days / 10) + (rarity * 30))
-
                     reasons = []
                     p = Path(f.path)
                     if score > 1.5:
@@ -1671,23 +1516,17 @@ class ShelvrApp(App[None]):
                     if not reasons:
                         reasons.append("Statistical outlier in latent space")
                     anomaly_reasons[f.path] = reasons
-
                     if score > 1.5 or (category_counts.get(f.category, 0) / total) < 0.05:
                         anomalies.add(f.path)
 
                 entropy = _entropy(cluster_histogram)
                 self._folder_entropy = entropy
-                if entropy < 0.3:
-                    profile = "Focused Workspace"
-                elif entropy < 0.7:
-                    profile = "Mixed Content"
-                else:
-                    profile = "Chaotic Dump"
+                profile = "Focused Workspace" if entropy < 0.3 else "Mixed Content" if entropy < 0.7 else "Chaotic Dump"
                 if len(anomalies) / total > 0.15:
                     profile += " | High Anomaly Rate"
 
-                raw_hist = self.history.get_last_histogram()
                 last_hist = None
+                raw_hist = self.history.get_last_histogram()
                 if raw_hist:
                     last_hist = {}
                     for k, v in raw_hist.items():
@@ -1695,7 +1534,6 @@ class ShelvrApp(App[None]):
                             last_hist[int(k)] = int(v)
                         except Exception:
                             pass
-
                 drift = None
                 if last_hist:
                     all_keys = set(last_hist.keys()) | set(cluster_histogram.keys())
@@ -1737,7 +1575,6 @@ class ShelvrApp(App[None]):
                 details.append(f"{skipped} skipped")
             if isinstance(elapsed, (int, float)):
                 details.append(f"{elapsed:.1f}s")
-
             status = "🧠 ML scan complete" if use_ml else "✅ Standard scan complete"
             set_status(f"{status} | " + " | ".join(details))
 
@@ -1747,13 +1584,10 @@ class ShelvrApp(App[None]):
                 except Exception:
                     pass
             self.call_from_thread(_n)
-
             self.history.add("scan", [], metadata={
-                "cluster_histogram": dict(cluster_histogram),
-                "profile": profile, "entropy": entropy,
-                "elapsed": elapsed, "skipped_files": skipped,
+                "cluster_histogram": dict(cluster_histogram), "profile": profile,
+                "entropy": entropy, "elapsed": elapsed, "skipped_files": skipped,
             })
-
         except Exception as exc:
             self.logger.exception("Scan failed")
             set_status(f"❌ Scan failed: {exc}")
@@ -1767,8 +1601,7 @@ class ShelvrApp(App[None]):
                     pass
             self.call_from_thread(_c)
 
-    # ── Watchers ─────────────────────────────
-
+    # ── Watchers ──
     def watch_scan_result(self, result: ScanResult | None) -> None:
         if result is not None:
             self.refresh_table()
@@ -1802,6 +1635,10 @@ class ShelvrApp(App[None]):
             self._current_filter = event.value
             self.refresh_table()
 
+    def on_switch_changed(self, event: Switch.Changed) -> None:
+        if event.switch.id == "recursive-switch":
+            self.recursive_scan = event.value
+
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
         if event.data_table.id != "file-table":
             return
@@ -1822,11 +1659,9 @@ class ShelvrApp(App[None]):
             self.query_one("#inspector-ml", Static).update("")
             self._update_action_rail()
             return
-
         path_str = str(event.row_key.value)
         self._highlighted_path = path_str
         self._update_action_rail()
-
         if self.scan_result is None:
             return
         file_info = next((f for f in self.scan_result.files if f.path == path_str), None)
@@ -1845,8 +1680,7 @@ class ShelvrApp(App[None]):
         else:
             self.marked_for_deletion = [*self.marked_for_deletion, path]
 
-    # ── Rendering ────────────────────────────
-
+    # ── Rendering ──
     def _render_inspector(self, file_info: FileInfo) -> None:
         size_bytes, created_str, perms = "?", "N/A", "???"
         try:
@@ -1858,51 +1692,30 @@ class ShelvrApp(App[None]):
             perms = oct(st.st_mode)[-3:]
         except Exception:
             pass
-
         cluster_id = self._cluster_map.get(file_info.path, -1)
         anomaly = file_info.path in self._anomaly_paths
         conf = self._confidence_map.get(file_info.path, 0.0)
         cleanup = self._cleanup_scores.get(file_info.path, 0.0)
         reasons = self._anomaly_reasons.get(file_info.path, [])
-
         cluster_label = self.settings.get_cluster_label(file_info.category, cluster_id) if cluster_id >= 0 else "—"
         cluster_str = f"  [cluster-tag]{cluster_label} (ID:{cluster_id})[/]" if cluster_id >= 0 else ""
         anomaly_str = "  [anomaly-badge]⚠️ ANOMALY[/]" if anomaly else ""
-
         conf_cls = "confidence-high" if conf >= 0.7 else "confidence-mid" if conf >= 0.4 else "confidence-low"
         conf_bar = "█" * int(conf * 10) + "░" * (10 - int(conf * 10))
-
-        flags = []
-        if getattr(file_info, "is_hidden", False): flags.append("Hidden")
-        if getattr(file_info, "is_system", False): flags.append("System")
-        if getattr(file_info, "is_symlink", False): flags.append("Symlink")
-        if getattr(file_info, "is_empty", False): flags.append("[red]EMPTY[/red]")
-
-        detected_type = getattr(file_info, "detected_type", "unknown")
-        age_days = getattr(file_info, "age_days", 0)
-
         overview_lines = [
             f"[b]Name:[/b]        {file_info.name}",
             f"[b]Path:[/b]        {file_info.path}",
             f"[b]Size:[/b]        {file_info.size_human} ({size_bytes} bytes)",
             f"[b]Modified:[/b]    {file_info.modified.strftime('%Y-%m-%d %H:%M:%S')}",
             f"[b]Created:[/b]     {created_str}",
-            f"[b]Age:[/b]         {age_days} days",
             f"[b]Extension:[/b]   {file_info.extension or 'none'}",
             f"[b]Category:[/b]    {format_category(file_info.category)}{cluster_str}{anomaly_str}",
-        ]
-        if detected_type != "unknown" and detected_type != file_info.category:
-            overview_lines.append(f"[b]Signature:[/b]  {detected_type} (magic-byte)")
-        overview_lines.extend([
             f"[b]Permissions:[/b] {perms}",
             f"[b]Confidence:[/b]  [{conf_cls}]{conf_bar} {conf:.0%}[/]",
             f"[b]Clean Score:[/b] [cleanup-score]{cleanup:.0f}/100[/]",
-        ])
-        if flags:
-            overview_lines.append(f"[b]Flags:[/b]       {', '.join(flags)}")
+        ]
         if file_info.hash:
             overview_lines.append(f"[b]Hash:[/b]        {file_info.hash}")
-
         self.query_one("#inspector-overview", Static).update("\n".join(overview_lines))
 
         preview_text = self._get_text_preview(file_info.path, max_lines=50)
@@ -1928,7 +1741,6 @@ class ShelvrApp(App[None]):
         ml_lines.append(f"[b]Confidence:[/b]    {conf:.1%}")
         ml_lines.append(f"[b]Clean Score:[/b]   {cleanup:.0f}/100")
         ml_lines.append("")
-
         if self._cluster_histogram and cluster_id >= 0:
             ml_lines.append("[b]Cluster Map[/b]")
             for cid in sorted(self._cluster_histogram.keys())[:5]:
@@ -1938,12 +1750,9 @@ class ShelvrApp(App[None]):
             if len(self._cluster_histogram) > 5:
                 ml_lines.append(f"  ... and {len(self._cluster_histogram) - 5} more clusters")
             ml_lines.append("")
-
-        file_history = [
-            e for e in self.history.entries
-            if any(file_info.path in s for s in e.get("sources", []))
-            or any(file_info.path in d for d in e.get("dests", []))
-        ]
+        file_history = [e for e in self.history.entries
+                        if any(file_info.path in s for s in e.get("sources", []))
+                        or any(file_info.path in d for d in e.get("dests", []))]
         if file_history:
             ml_lines.append("[b]📜 Recent Actions[/b]")
             for e in file_history[-3:]:
@@ -1951,7 +1760,6 @@ class ShelvrApp(App[None]):
                 ml_lines.append(f"  {t} — {e['action']}")
         else:
             ml_lines.append("[dim]No history for this file.[/dim]")
-
         self.query_one("#inspector-ml", Static).update("\n".join(ml_lines))
 
     def _get_text_preview(self, path: str, max_lines: int = 12) -> str | None:
@@ -1994,7 +1802,6 @@ class ShelvrApp(App[None]):
         table.clear()
         if self.scan_result is None or not self.scan_result.files:
             return
-
         files = list(self.scan_result.files)
         if self._current_filter:
             q = self._current_filter.lower()
@@ -2003,66 +1810,54 @@ class ShelvrApp(App[None]):
             files = [f for f in files if f.path in self._anomaly_paths]
         if self.show_only_uncertain:
             files = [f for f in files if self._confidence_map.get(f.path, 1.0) < 0.5]
-
         if self.view_mode == "cluster":
             files = sorted(files, key=lambda f: (self._cluster_map.get(f.path, 999), f.name.lower()))
         else:
-            sort_keys = {
-                0: lambda f: f.name.lower(), 1: lambda f: f.size_mb,
-                2: lambda f: f.modified, 3: lambda f: f.category.lower(),
-                4: lambda f: self._confidence_map.get(f.path, 0.0),
-            }
+            sort_keys = {0: lambda f: f.name.lower(), 1: lambda f: f.size_mb, 2: lambda f: f.modified,
+                         3: lambda f: f.category.lower(), 4: lambda f: self._confidence_map.get(f.path, 0.0)}
             files = sorted(files, key=sort_keys.get(self._sort_column, lambda f: f.modified), reverse=self._sort_reverse)
-
         for fi in files[:300]:
             is_marked = fi.path in self.marked_for_deletion
             is_anomaly = fi.path in self._anomaly_paths
             prefix = "✓ " if is_marked else ""
             prefix += "⚠️ " if is_anomaly else "  " if not is_marked else ""
-
             if self.view_mode == "cluster":
                 cid = self._cluster_map.get(fi.path, -1)
                 col_val = self.settings.get_cluster_label(fi.category, cid) if cid >= 0 else "—"
             else:
                 col_val = format_category(fi.category)
-
             conf = self._confidence_map.get(fi.path, 0.0)
             conf_bar = "█" * int(conf * 5) + "░" * (5 - int(conf * 5))
-
-            table.add_row(
-                prefix + truncate_name(fi.name, 26),
-                fi.size_human,
-                fi.modified.strftime("%Y-%m-%d %H:%M"),
-                col_val,
-                conf_bar,
-                key=fi.path,
-            )
+            table.add_row(prefix + truncate_name(fi.name, 26), fi.size_human,
+                          fi.modified.strftime("%Y-%m-%d %H:%M"), col_val, conf_bar, key=fi.path)
 
     def update_stats(self) -> None:
         if self.scan_result is None or not self.scan_result.files:
             self.query_one("#stats-content", Static).update("No files found.")
             return
-
         total_files = self.scan_result.total_files
         total_size = self.scan_result.total_size_mb
+        categories: dict[str, int] = {}
+        for f in self.scan_result.files:
+            categories[f.category] = categories.get(f.category, 0) + 1
 
-        categories = getattr(self.scan_result, "category_counts", None)
-        if not categories:
-            categories = {}
-            for f in self.scan_result.files:
-                categories[f.category] = categories.get(f.category, 0) + 1
+        score, _ = folder_health_score(self.scan_result.files)
+        grade = "Healthy" if score >= 80 else "Fair" if score >= 60 else "Cluttered" if score >= 40 else "Chaotic"
 
-        lines = [f"📁 {total_files} files | 💾 {format_size(total_size)}"]
-
+        lines = [f"📁 {total_files} files | 💾 {format_size(total_size)}", f"❤️ Health: {score}/100 ({grade})"]
         meta_bits = []
         elapsed = getattr(self.scan_result, "elapsed", None)
         skipped = getattr(self.scan_result, "skipped_files", 0)
         dirs = getattr(self.scan_result, "scanned_dirs", 0)
         dupes = getattr(self.scan_result, "duplicate_groups", 0)
-        if isinstance(elapsed, (int, float)): meta_bits.append(f"⏱️ {elapsed:.1f}s")
-        if skipped: meta_bits.append(f"⏭️ {skipped} skipped")
-        if dirs and self.recursive_scan: meta_bits.append(f"📁 {dirs} dirs")
-        if dupes: meta_bits.append(f"🔄 {dupes} duplicate groups")
+        if isinstance(elapsed, (int, float)):
+            meta_bits.append(f"⏱️ {elapsed:.1f}s")
+        if skipped:
+            meta_bits.append(f"⏭️ {skipped} skipped")
+        if dirs and self.recursive_scan:
+            meta_bits.append(f"📁 {dirs} dirs")
+        if dupes:
+            meta_bits.append(f"🔄 {dupes} duplicate groups")
         if meta_bits:
             lines.append(" | ".join(meta_bits))
         lines.append("")
@@ -2073,57 +1868,40 @@ class ShelvrApp(App[None]):
         badge.remove_class("chaotic", "mixed")
         if profile_cls:
             badge.add_class(profile_cls)
-
         if self._drift_delta is not None:
             arrow = "↑" if self._drift_delta > 0.1 else "→" if self._drift_delta > 0.02 else "↓"
             lines.append(f"📈 Drift: {arrow} {self._drift_delta:.2f} vs last scan")
-
         lines.append("📂 Top Categories:")
         for cat, count in sorted(categories.items(), key=lambda x: x[1], reverse=True)[:6]:
             bar_len = int((count / total_files) * 10)
             bar = "█" * bar_len + "░" * (10 - bar_len)
             lines.append(f"  {bar} {format_category(cat)}: {count}")
-
-        largest = getattr(self.scan_result, "largest_files", [])
-        if largest:
-            lines.append("")
-            lines.append("🏆 Largest Files:")
-            for f in largest[:3]:
-                lines.append(f"  • {f.size_human} - {truncate_name(f.name, 20)}")
-
         if self._anomaly_paths:
             lines.append("")
             lines.append(f"⚠️ {len(self._anomaly_paths)} anomalies detected")
         if self.scan_result.errors:
             lines.append("")
             lines.append(f"⚠️ {len(self.scan_result.errors)} errors (see log)")
-
         self.query_one("#stats-content", Static).update("\n".join(lines))
 
     def update_suggestions(self) -> None:
         suggestions_list = self.query_one("#suggestions-list", Vertical)
         suggestions_list.remove_children()
-
         if self.scan_result is None or not self.scan_result.files:
             suggestions_list.mount(Static("Run a scan to see smart suggestions."))
             return
-
         files = self.scan_result.files
         cards = []
-
         risky = [f for f in files if f.category in ("executable", "config") and f.extension in (".exe", ".bat", ".cmd", ".msi", ".sh", ".bin", ".appimage")]
         if risky:
             cards.append(("🛡️ Risky Files", f"{len(risky)} potentially dangerous files detected.", "suggest-quarantine", "Quarantine All"))
-
         categories = {f.category for f in files}
         if len(categories) >= 4 and len(files) > 20:
             cards.append(("📁 Disorganized Folder", f"{len(files)} files across {len(categories)} categories.", "suggest-mapping", "Auto-Organize"))
-
         cutoff = datetime.now() - timedelta(days=90)
         old = [f for f in files if f.modified < cutoff]
         if old:
             cards.append(("📦 Archive Opportunity", f"{len(old)} files older than 90 days ({format_size(sum(f.size_mb for f in old))}).", "suggest-archive", "Preview Archive"))
-
         hashes = {}
         for f in files:
             if f.hash:
@@ -2131,19 +1909,28 @@ class ShelvrApp(App[None]):
         dupes = sum(1 for c in hashes.values() if c > 1)
         if dupes:
             cards.append(("🔄 Duplicates Found", f"{dupes} groups of identical files.", "suggest-sweeper", "Preview Duplicates"))
-
         if self._anomaly_paths:
             cards.append(("🧠 ML Anomalies", f"{len(self._anomaly_paths)} unusual files detected.", "suggest-anomalies", "Review Anomalies"))
+
+        # Media Librarian hint
+        lib_plans = build_librarian_plans(files, self.config.target_path, self.settings.is_ignored, ml_engine=self.ml_engine)
+        if lib_plans:
+            cards.append(("🎵 Media Librarian", f"{len(lib_plans)} files can be regrouped into collections.", "suggest-librarian", "Preview"))
+
+        # Habit learning
+        self._habits = mine_habits(self.history.entries)
+        for i, h in enumerate(self._habits[:2]):
+            cards.append((f"📚 Learned Habit ×{h['count']}",
+                          f"'{h['pattern'].split(':', 1)[1]}' files usually go to {h['dest']}.",
+                          f"suggest-adopt-{i}", "Adopt Rule"))
 
         top_cleanup = sorted(self._cleanup_scores.items(), key=lambda x: x[1], reverse=True)[:5]
         if top_cleanup and top_cleanup[0][1] > 50:
             count = len([s for s in top_cleanup if s[1] > 50])
             cards.append(("🧹 Smart Cleanup", f"{count} high-score cleanup candidates ready.", "suggest-cleanup", "Preview Cleanup"))
-
         if not cards:
             suggestions_list.mount(Static("✅ Folder looks clean!"))
             return
-
         for title, desc, btn_class, btn_text in cards:
             card = Container(
                 Static(title, classes="suggestion-card-title"),
@@ -2152,8 +1939,6 @@ class ShelvrApp(App[None]):
                 classes="suggestion-card",
             )
             suggestions_list.mount(card)
-
-    # ── Smart actions ────────────────────────
 
     def _preview_archive_old(self) -> None:
         if not self.scan_result:
@@ -2165,7 +1950,8 @@ class ShelvrApp(App[None]):
         for f in self.scan_result.files:
             if f.modified < cutoff and not self.settings.is_ignored(f.path):
                 cat_dir = archive_root / format_category(f.category)
-                plans.append({"action": "archive", "source": f.path, "dest": str(cat_dir / f.name), "dest_dir": cat_dir.name, "dest_exists": cat_dir.exists()})
+                plans.append({"action": "archive", "source": f.path, "dest": str(cat_dir / f.name),
+                              "dest_dir": cat_dir.name, "dest_exists": cat_dir.exists()})
         if plans:
             self.push_screen(DryRunScreen(plans, title="📦 Archive Old Files"), lambda c: self._execute_plans(plans, c))
         else:
@@ -2188,13 +1974,11 @@ class ShelvrApp(App[None]):
             self.notify("No anomalies to quarantine.", severity="information")
             return
         quarantine = Path(self.settings.quarantine_path).expanduser()
-        plans = []
-        for path in self._anomaly_paths:
-            plans.append({"action": "move", "source": path, "dest": str(quarantine / Path(path).name), "dest_dir": quarantine.name, "dest_exists": quarantine.exists()})
+        plans = [{"action": "move", "source": path, "dest": str(quarantine / Path(path).name),
+                  "dest_dir": quarantine.name, "dest_exists": quarantine.exists()} for path in self._anomaly_paths]
         self.push_screen(DryRunScreen(plans, title="🛡️ Quarantine Anomalies"), lambda c: self._execute_plans(plans, c))
 
-    # ── Single file actions ──────────────────
-
+    # ── Single file actions ──
     def open_selected(self) -> None:
         if self._highlighted_path:
             self._open_file(self._highlighted_path)
@@ -2211,9 +1995,8 @@ class ShelvrApp(App[None]):
         def on_rename(new_name: str | None) -> None:
             if new_name and new_name != current:
                 src = Path(self._highlighted_path)
-                dest = src.parent / new_name
+                dest = self._unique_dest(src.parent / new_name)
                 try:
-                    dest = self._unique_dest(dest)
                     shutil.move(str(src), str(dest))
                     self.history.add("rename", [str(src)], [str(dest)])
                     self.notify(f"Renamed to {dest.name}", title="Done")
@@ -2226,7 +2009,6 @@ class ShelvrApp(App[None]):
     def delete_selected(self) -> None:
         if not self._highlighted_path:
             return
-
         total_size = 0.0
         if self.scan_result:
             for f in self.scan_result.files:
@@ -2245,8 +2027,7 @@ class ShelvrApp(App[None]):
                     dest = self._unique_dest(quarantine / src.name)
                     shutil.move(str(src), str(dest))
                     self.history.add("delete", [str(src)], metadata={
-                        "safe_mode": True, "quarantine": str(quarantine), "quarantine_file": str(dest),
-                    })
+                        "safe_mode": True, "quarantine": str(quarantine), "quarantine_file": str(dest)})
                     self.notify("Moved to quarantine.", severity="information")
                 else:
                     src.unlink(missing_ok=True)
@@ -2264,16 +2045,14 @@ class ShelvrApp(App[None]):
         file_info = next((f for f in self.scan_result.files if f.path == self._highlighted_path), None)
         if not file_info:
             return
-
         cat_name = format_category(file_info.category)
         dest_dir = self.config.target_path / cat_name
-        dest = dest_dir / file_info.name
         try:
             src = Path(self._highlighted_path)
             if src.resolve().parent == dest_dir.resolve():
                 self.notify("File is already in the correct category folder.", severity="information")
                 return
-            dest = self._unique_dest(dest)
+            dest = self._unique_dest(dest_dir / file_info.name)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(self._highlighted_path, dest)
             self.history.add("move", [self._highlighted_path], [str(dest)])
@@ -2306,10 +2085,6 @@ class ShelvrApp(App[None]):
             self.notify(f"Cannot reveal: {exc}", severity="error")
 
 
-# ────────────────────────────────
-# CLI
-# ────────────────────────────────
-
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="shelvr",
@@ -2336,25 +2111,20 @@ def main(argv: list[str] | None = None) -> int:
     config = Config.from_env()
     if args.path:
         object.__setattr__(config, "target_path", args.path.expanduser())
-
     logger = setup_logging(config.log_level)
     logger.info("shelvr v2.0 starting...")
     logger.info("Target: %s", config.target_path)
-
     if args.download_models:
         logger.info("Downloading ML models...")
         downloader = ModelDownloader(
-            base_url=config.github_release_url,
-            models_dir=config.models_dir,
-            logger=logger,
-            kaggle_dataset=config.kaggle_dataset,
+            base_url=config.github_release_url, models_dir=config.models_dir,
+            logger=logger, kaggle_dataset=config.kaggle_dataset,
         )
         if downloader.ensure_models(prefer_kaggle=args.kaggle):
             logger.info("All models ready in %s", config.models_dir)
             return 0
         logger.error("Some models could not be downloaded")
         return 1
-
     app = ShelvrApp(config=config)
     app.run()
     return 0
