@@ -1,4 +1,4 @@
-"""Main Textual TUI application for shelvr — v2.0."""
+"""Main Textual TUI application for shelvr — v2.0"""
 from __future__ import annotations
 
 import argparse
@@ -36,7 +36,7 @@ from shelvr.utils import format_size, setup_logging, truncate_name
 
 try:
     from shelvr.librarian import build_librarian_plans, folder_health_score, mine_habits, habit_to_rule
-except ImportError:  # graceful degradation if librarian.py is missing
+except ImportError:
     def build_librarian_plans(*a, **k): return []
     def folder_health_score(files): return 100, {}
     def mine_habits(*a, **k): return []
@@ -91,24 +91,16 @@ def _extract_path_features(path: str) -> list[float]:
 def _time_period_label(dt: datetime) -> str:
     today = datetime.now().date()
     d = dt.date()
-    if d == today:
-        return "Today"
-    if d == today - timedelta(days=1):
-        return "Yesterday"
-    if d >= today - timedelta(days=7):
-        return "Last Week"
-    if d >= today - timedelta(days=30):
-        return "Last Month"
+    if d == today: return "Today"
+    if d == today - timedelta(days=1): return "Yesterday"
+    if d >= today - timedelta(days=7): return "Last Week"
+    if d >= today - timedelta(days=30): return "Last Month"
     return "Older"
 
 
 def _time_period_order(label: str) -> int:
     return {"Today": 0, "Yesterday": 1, "Last Week": 2, "Last Month": 3, "Older": 4}.get(label, 5)
 
-
-# ────────────────────────────────
-# Persistence
-# ────────────────────────────────
 
 class HistoryManager:
     def __init__(self, history_file: Path) -> None:
@@ -255,10 +247,6 @@ class AppSettings:
         self.cluster_labels[f"{category}:{cid}"] = label
         self.save()
 
-
-# ────────────────────────────────
-# Shared modal CSS — Grid header, no overflow, no outlines
-# ────────────────────────────────
 
 _MODAL_BASE_CSS = """
 .modal-dialog { border: tall #e58e8e; background: #12121b; padding: 0; overflow: hidden; }
@@ -540,7 +528,8 @@ class CommandPaletteScreen(ModalScreen[str | None]):
             self.dismiss(None)
 
 
-class ToolsScreen(ModalScreen[list[dict]]):
+class ToolsScreen(ModalScreen[dict]):
+    """Returns a *request* dict; the app builds plans in a worker with progress."""
     CSS = _MODAL_BASE_CSS + """
     ToolsScreen { align: center middle; }
     .modal-dialog { width: 88; height: 46; }
@@ -549,13 +538,10 @@ class ToolsScreen(ModalScreen[list[dict]]):
     .tool-input { margin-bottom: 1; }
     """
 
-    def __init__(self, scan_result, settings, target_path, cluster_map, anomaly_paths,
-                 cleanup_scores, file_features, ml_engine=None) -> None:
+    def __init__(self, settings: AppSettings, target_path: Path) -> None:
         super().__init__()
-        self._scan, self._settings, self._target_path = scan_result, settings, target_path
-        self._cluster_map, self._anomaly_paths = cluster_map, anomaly_paths
-        self._cleanup_scores, self._file_features = cleanup_scores, file_features
-        self._ml = ml_engine
+        self._settings = settings
+        self._target_path = target_path
 
     def compose(self) -> ComposeResult:
         with Container(classes="modal-dialog"):
@@ -590,104 +576,20 @@ class ToolsScreen(ModalScreen[list[dict]]):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         btn = event.button.id
         if "modal-close" in event.button.classes:
-            self.dismiss([])
+            self.dismiss({})
             return
-        if not self._scan:
-            self.app.notify("No scan data. Run a scan first.", severity="warning")
-            return
-
-        plans: list[dict] = []
-
         if btn == "preview-move-btn":
-            base = Path(self.query_one(".smart-move-input", Input).value.strip() or self._target_path).expanduser()
-            for f in self._scan.files:
-                if self._settings.is_ignored(f.path):
-                    continue
-                dest_dir = None
-                for rule in self._settings.custom_rules:
-                    m = rule.get("match", {})
-                    if m.get("ext") and f.extension.lower() == m["ext"]:
-                        dest_dir = base / rule["dest"]
-                    elif m.get("token") and m["token"] in f.name.lower():
-                        dest_dir = base / rule["dest"]
-                    if dest_dir:
-                        break
-                if dest_dir is None:
-                    dest_dir = base / format_category(f.category)
-                try:
-                    if Path(f.path).resolve().parent == dest_dir.resolve():
-                        continue
-                except Exception:
-                    pass
-                plans.append({"action": "move", "source": f.path, "dest": str(dest_dir / f.name),
-                              "dest_dir": dest_dir.name, "dest_exists": dest_dir.exists()})
-
+            self.dismiss({"tool": "move", "base": self.query_one(".smart-move-input", Input).value.strip()})
         elif btn == "preview-librarian-btn":
-            base = Path(self.query_one(".librarian-input", Input).value.strip() or self._target_path).expanduser()
-            plans = build_librarian_plans(self._scan.files, base, self._settings.is_ignored, ml_engine=self._ml)
-
+            self.dismiss({"tool": "librarian", "base": self.query_one(".librarian-input", Input).value.strip()})
         elif btn == "preview-dupes-btn":
-            hash_map: dict[str, list[FileInfo]] = {}
-            for f in self._scan.files:
-                h = f.hash
-                if h is None:
-                    try:
-                        with open(f.path, "rb") as fh:
-                            h = hashlib.md5(fh.read(1024 * 1024)).hexdigest()
-                    except Exception:
-                        continue
-                if h:
-                    hash_map.setdefault(h, []).append(f)
-            for group in hash_map.values():
-                if len(group) > 1:
-                    for old in sorted(group, key=lambda x: x.modified)[:-1]:
-                        plans.append({"action": "delete", "source": old.path})
-
+            self.dismiss({"tool": "dupes"})
         elif btn == "preview-sim-btn":
-            try:
-                threshold = float(self.query_one(".sim-threshold-input", Input).value or 0.85)
-            except ValueError:
-                threshold = 0.85
-            seen = set()
-            files = self._scan.files
-            for i, a in enumerate(files):
-                if a.path in seen or self._settings.is_ignored(a.path):
-                    continue
-                feat_a = self._file_features.get(a.path)
-                if feat_a is None:
-                    continue
-                for b in files[i + 1:]:
-                    if b.path in seen or self._settings.is_ignored(b.path):
-                        continue
-                    feat_b = self._file_features.get(b.path)
-                    if feat_b is None:
-                        continue
-                    if _cosine_similarity(feat_a, feat_b) >= threshold:
-                        plans.append({"action": "delete", "source": b.path,
-                                      "metadata": {"reason": f"ML similar to {Path(a.path).name}"}})
-                        seen.add(b.path)
-                        break
-
+            self.dismiss({"tool": "sim", "threshold": self.query_one(".sim-threshold-input", Input).value})
         elif btn == "preview-archive-btn":
-            archive_root = Path(self.query_one(".archive-path-input", Input).value).expanduser()
-            cutoff = datetime.now() - timedelta(days=self._settings.archive_days)
-            for f in self._scan.files:
-                if f.modified < cutoff and not self._settings.is_ignored(f.path):
-                    cat_dir = archive_root / format_category(f.category)
-                    plans.append({"action": "archive", "source": f.path, "dest": str(cat_dir / f.name),
-                                  "dest_dir": cat_dir.name, "dest_exists": cat_dir.exists()})
-
+            self.dismiss({"tool": "archive", "base": self.query_one(".archive-path-input", Input).value})
         elif btn == "preview-cleanup-btn":
-            try:
-                top_n = int(self.query_one(".cleanup-count-input", Input).value or 10)
-            except ValueError:
-                top_n = 10
-            scored = [(p, s) for p, s in self._cleanup_scores.items() if not self._settings.is_ignored(p)]
-            scored.sort(key=lambda x: x[1], reverse=True)
-            for path, _ in scored[:top_n]:
-                plans.append({"action": "delete", "source": path, "metadata": {"reason": "Smart Cleanup candidate"}})
-
-        self.dismiss(plans)
+            self.dismiss({"tool": "cleanup", "top_n": self.query_one(".cleanup-count-input", Input).value})
 
 
 class SettingsScreen(ModalScreen[None]):
@@ -801,14 +703,8 @@ class HistoryScreen(ModalScreen[None]):
         self._selected = set()
         entries = self._history.get_all()
         if self._filter != "All":
-            filtered = []
-            for e in entries:
-                try:
-                    if _time_period_label(datetime.fromisoformat(e["timestamp"])) == self._filter:
-                        filtered.append(e)
-                except Exception:
-                    continue
-            entries = filtered
+            entries = [e for e in entries
+                       if _time_period_label(datetime.fromisoformat(e["timestamp"])) == self._filter]
         groups: dict[str, list[dict]] = {}
         for entry in entries:
             try:
@@ -845,16 +741,11 @@ class HistoryScreen(ModalScreen[None]):
             self.dismiss(None)
             return
         if "filter-btn" in classes:
-            if "filter-all" in classes:
-                self._filter = "All"
-            elif "filter-today" in classes:
-                self._filter = "Today"
-            elif "filter-yesterday" in classes:
-                self._filter = "Yesterday"
-            elif "filter-week" in classes:
-                self._filter = "Last Week"
-            elif "filter-month" in classes:
-                self._filter = "Last Month"
+            if "filter-all" in classes: self._filter = "All"
+            elif "filter-today" in classes: self._filter = "Today"
+            elif "filter-yesterday" in classes: self._filter = "Yesterday"
+            elif "filter-week" in classes: self._filter = "Last Week"
+            elif "filter-month" in classes: self._filter = "Last Month"
             self._populate_table()
             return
         if "select-all-btn" in classes:
@@ -872,7 +763,7 @@ class HistoryScreen(ModalScreen[None]):
             if not self._selected:
                 self.app.notify("Select entries to undo first.", severity="warning")
                 return
-            self._perform_undo_selected()
+            self.app.run_undo_worker(list(self._selected))
             return
         if "clear-btn" in classes:
             self.app.push_screen(ConfirmClearHistoryScreen(), self._on_clear_confirmed)
@@ -882,43 +773,12 @@ class HistoryScreen(ModalScreen[None]):
             dest.write_text(self._history.to_report(), encoding="utf-8")
             self.app.notify(f"Report saved to {dest.name}", severity="information")
 
-    def _perform_undo_selected(self) -> None:
-        results = []
-        for entry_id in list(self._selected):
-            entry = next((e for e in self._history.entries if e["id"] == entry_id), None)
-            if entry is None:
-                continue
-            if entry.get("undone"):
-                results.append(f"⏭️ {entry_id}: already undone")
-                continue
-            if entry["action"] == "scan":
-                results.append(f"⏭️ {entry_id}: scan (no undo needed)")
-                self._history.mark_undone(entry_id)
-                continue
-            success, msg = self._history.perform_undo(entry)
-            if success:
-                self._history.mark_undone(entry_id)
-                results.append(f"✅ {entry_id}:\n{msg}")
-            else:
-                results.append(f"❌ {entry_id}: {msg}")
-        summary = "\n".join(results[:10])
-        if len(results) > 10:
-            summary += f"\n... and {len(results) - 10} more"
-        self.app.notify(summary, title="Undo Results", severity="information", timeout=10)
-        self._populate_table()
-        if hasattr(self.app, "run_scan"):
-            self.app.run_scan(use_ml=False)
-
     def _on_clear_confirmed(self, confirmed: bool | None) -> None:
         if confirmed:
             self._history.clear_all()
             self.app.notify("History cleared.", severity="information")
             self._populate_table()
 
-
-# ────────────────────────────────
-# Main App — three-pane bento layout
-# ────────────────────────────────
 
 class ShelvrApp(App[None]):
     CSS = """
@@ -958,7 +818,7 @@ class ShelvrApp(App[None]):
     #profile-badge.chaotic { color: #e58e8e; }
     #profile-badge.mixed { color: #e5c07b; }
     TabbedContent { height: 1fr; }
-    TabbedContent > .tabbed-content { background: #12121b; border: solid #34344a; }
+    TabbedContent > .tabbed-content { background: #12121b; border: solid #313244; }
     TabPane { padding: 0; }
     TabPane > .tab-pane-content { padding: 0 1; }
     Tabs { background: #0f0f16; }
@@ -976,8 +836,10 @@ class ShelvrApp(App[None]):
     .suggestion-card-actions { height: 3; margin-top: 1; margin-bottom: 1; }
     .suggestion-card-actions Button { width: 100%; height: 3; min-width: 12; margin-right: 1; background: #14141f; color: #c6c6d8; border: solid #34344a; }
     .suggestion-card-actions Button:hover { border: solid #b3f0b3; color: #b3f0b3; }
-    #progress-row { height: 3; margin-top: 1; display: none; border: tall #e58e8e; padding: 0 1; }
+    /* Progress row: bar + live label + cancel */
+    #progress-row { height: 3; margin-top: 1; display: none; padding: 0; }
     #progress { width: 1fr; height: 1; margin-top: 1; }
+    #progress-label { width: auto; min-width: 26; color: #b3f0b3; padding: 0 1; }
     #cancel-scan-btn { margin-left: 1; }
     Button { height: 3; min-width: 10; padding: 0 1; margin: 0; background: #14141f; color: #c6c6d8; border: solid #34344a; }
     Button:hover { background: #1a1a26; border: solid #e58e8e; color: #e58e8e; }
@@ -1019,7 +881,7 @@ class ShelvrApp(App[None]):
         self.settings = AppSettings(data_dir / "settings.json")
         self.scanner: FileScanner | None = None
         self.ml_engine: MLEngine | None = None
-        self._scan_worker: Worker | None = None
+        self._busy_worker: Worker | None = None
         self._scan_cancel_event = threading.Event()
         self._scan_cache: dict[str, tuple[float, int, str]] = {}
         self._habits: list[dict] = []
@@ -1079,7 +941,8 @@ class ShelvrApp(App[None]):
                 yield Label("⚡ Quick Actions", classes="rail-title")
                 yield Grid(id="action-rail")
                 with Horizontal(id="progress-row"):
-                    yield ProgressBar(total=100, id="progress")
+                    yield ProgressBar(total=100, id="progress", show_eta=False)
+                    yield Static("", id="progress-label")
                     yield Button("✕", id="cancel-scan-btn", variant="error")
         yield Footer()
 
@@ -1097,6 +960,35 @@ class ShelvrApp(App[None]):
         self._update_action_rail()
         self._update_toggles()
         self.query_one("#suggestions-list", Vertical).mount(Static("Run a scan to see smart suggestions."))
+
+    # ── Progress helpers (thread-safe) ─────────────────────────
+    def _ui(self, fn) -> None:
+        try:
+            if threading.current_thread() is threading.main_thread():
+                fn()
+            else:
+                self.call_from_thread(fn)
+        except Exception:
+            pass
+
+    def progress_show(self, label: str = "⏳ Working…") -> None:
+        def _u() -> None:
+            self.query_one("#progress-row", Horizontal).styles.display = "block"
+            self.query_one("#progress", ProgressBar).update(total=100, progress=0)
+            self.query_one("#progress-label", Static).update(label)
+        self._ui(_u)
+
+    def progress_update(self, pct: float, label: str | None = None) -> None:
+        def _u() -> None:
+            self.query_one("#progress", ProgressBar).update(progress=max(0.0, min(100.0, pct)))
+            if label is not None:
+                self.query_one("#progress-label", Static).update(label)
+        self._ui(_u)
+
+    def progress_hide(self) -> None:
+        def _u() -> None:
+            self.query_one("#progress-row", Horizontal).styles.display = "none"
+        self._ui(_u)
 
     def _update_toggles(self) -> None:
         try:
@@ -1145,20 +1037,10 @@ class ShelvrApp(App[None]):
         if not self.scan_result:
             self.notify("No scan data.", severity="warning")
             return
-        plans = build_librarian_plans(self.scan_result.files, self.config.target_path,
-                                      self.settings.is_ignored, ml_engine=self.ml_engine)
-        if plans:
-            self.push_screen(DryRunScreen(plans, title="🎵 Media Librarian"),
-                             lambda c: self._execute_plans(plans, c))
-        else:
-            self.notify("No regroupable collections found.", severity="information")
+        self._build_plans_worker({"tool": "librarian", "base": str(self.config.target_path)})
 
     def action_tools(self) -> None:
-        self.push_screen(ToolsScreen(
-            self.scan_result, self.settings, self.config.target_path,
-            self._cluster_map, self._anomaly_paths, self._cleanup_scores, self._file_features,
-            ml_engine=self.ml_engine,
-        ), self._handle_tool_plan)
+        self.push_screen(ToolsScreen(self.settings, self.config.target_path), self._handle_tool_request)
 
     def action_settings(self) -> None: self.push_screen(SettingsScreen(self.settings))
     def action_history(self) -> None: self.push_screen(HistoryScreen(self.history))
@@ -1212,12 +1094,12 @@ class ShelvrApp(App[None]):
 
     def _cancel_scan(self) -> None:
         self._scan_cancel_event.set()
-        if self._scan_worker:
+        if self._busy_worker:
             try:
-                self._scan_worker.cancel()
+                self._busy_worker.cancel()
             except Exception:
                 pass
-        self.notify("Cancelling scan...", severity="warning", timeout=3)
+        self.notify("Cancelling…", severity="warning", timeout=3)
 
     def _update_breadcrumbs(self) -> None:
         container = self.query_one("#path-breadcrumbs", Horizontal)
@@ -1231,8 +1113,7 @@ class ShelvrApp(App[None]):
                 btn.styles.text_style = "bold"
             container.mount(btn)
             if i < len(parts) - 1:
-                sep = Static(">", classes="breadcrumb-sep")
-                container.mount(sep)
+                container.mount(Static(">", classes="breadcrumb-sep"))
 
     def _update_action_rail(self) -> None:
         rail = self.query_one("#action-rail", Grid)
@@ -1305,28 +1186,135 @@ class ShelvrApp(App[None]):
         elif "suggest-archive" in classes: self._preview_archive_old()
         elif "suggest-cleanup" in classes: self._preview_smart_cleanup()
         elif "suggest-quarantine" in classes: self._quarantine_anomalies()
-        elif "suggest-mapping" in classes: self._preview_smart_mapping()
-        elif "suggest-sweeper" in classes: self._preview_duplicates()
-        elif "suggest-dupes" in classes: self._preview_duplicates()
+        elif "suggest-mapping" in classes: self._build_plans_worker({"tool": "move", "base": str(self.config.target_path)})
+        elif "suggest-sweeper" in classes or "suggest-dupes" in classes: self._build_plans_worker({"tool": "dupes"})
         elif "suggest-librarian" in classes: self.action_librarian()
         elif "suggest-anomalies" in classes: self._review_anomalies()
 
-    def _handle_tool_plan(self, plans: list[dict]) -> None:
-        if not plans:
+    def _handle_tool_request(self, request: dict) -> None:
+        if not request:
             return
-        self.push_screen(DryRunScreen(plans), lambda c: self._execute_plans(plans, c))
+        if not self.scan_result:
+            self.notify("No scan data. Run a scan first.", severity="warning")
+            return
+        self._build_plans_worker(request)
 
-    @staticmethod
-    def _unique_dest(dest: Path) -> Path:
-        if not dest.exists():
-            return dest
-        stem, suffix, counter = dest.stem, dest.suffix, 1
-        while True:
-            candidate = dest.with_name(f"{stem} ({counter}){suffix}")
-            if not candidate.exists():
-                return candidate
-            counter += 1
+    # ── Plan building worker (with progress) ──────────────────
+    def _build_plans_worker(self, request: dict) -> None:
+        def work() -> None:
+            worker = get_current_worker()
+            tool = request.get("tool")
+            plans: list[dict] = []
+            titles = {"move": "📁 Auto-Organize Preview", "librarian": "🎵 Media Librarian",
+                      "dupes": "🔄 Duplicate Sweeper", "sim": "🔍 Similar Files",
+                      "archive": "📦 Archive Old Files", "cleanup": "🧹 Smart Cleanup Preview"}
+            try:
+                files = self.scan_result.files if self.scan_result else []
+                n = max(len(files), 1)
+                if tool == "move":
+                    base = Path(request.get("base") or self.config.target_path).expanduser()
+                    for i, f in enumerate(files):
+                        if worker.is_cancelled: break
+                        if i % 25 == 0:
+                            self.progress_update(i / n * 100, f"📁 Mapping {i}/{n}")
+                        if self.settings.is_ignored(f.path): continue
+                        dest_dir = None
+                        for rule in self.settings.custom_rules:
+                            m = rule.get("match", {})
+                            if m.get("ext") and f.extension.lower() == m["ext"]:
+                                dest_dir = base / rule["dest"]
+                            elif m.get("token") and m["token"] in f.name.lower():
+                                dest_dir = base / rule["dest"]
+                            if dest_dir: break
+                        if dest_dir is None:
+                            dest_dir = base / format_category(f.category)
+                        try:
+                            if Path(f.path).resolve().parent == dest_dir.resolve(): continue
+                        except Exception: pass
+                        plans.append({"action": "move", "source": f.path, "dest": str(dest_dir / f.name),
+                                      "dest_dir": dest_dir.name, "dest_exists": dest_dir.exists()})
+                elif tool == "librarian":
+                    base = Path(request.get("base") or self.config.target_path).expanduser()
+                    self.progress_show("🎵 Reading metadata…")
+                    plans = build_librarian_plans(files, base, self.settings.is_ignored, ml_engine=self.ml_engine)
+                elif tool == "dupes":
+                    hash_map: dict[str, list[FileInfo]] = {}
+                    for i, f in enumerate(files):
+                        if worker.is_cancelled: break
+                        if i % 25 == 0:
+                            self.progress_update(i / n * 100, f"🔄 Hashing {i}/{n}")
+                        h = f.hash
+                        if h is None:
+                            try:
+                                with open(f.path, "rb") as fh:
+                                    h = hashlib.md5(fh.read(1024 * 1024)).hexdigest()
+                            except Exception: continue
+                        if h: hash_map.setdefault(h, []).append(f)
+                    for group in hash_map.values():
+                        if len(group) > 1:
+                            keep = max(group, key=lambda x: x.modified)
+                            for old in group:
+                                if old is not keep:
+                                    plans.append({"action": "delete", "source": old.path,
+                                                  "metadata": {"reason": f"duplicate of {keep.name}"}})
+                elif tool == "sim":
+                    try:
+                        threshold = float(request.get("threshold") or 0.85)
+                    except (TypeError, ValueError):
+                        threshold = 0.85
+                    seen = set()
+                    for i, a in enumerate(files):
+                        if worker.is_cancelled: break
+                        if i % 25 == 0:
+                            self.progress_update(i / n * 100, f"🔍 Comparing {i}/{n}")
+                        if a.path in seen or self._settings.is_ignored(a.path): continue
+                        feat_a = self._file_features.get(a.path)
+                        if feat_a is None: continue
+                        for b in files[i + 1:]:
+                            if b.path in seen or self._settings.is_ignored(b.path): continue
+                            feat_b = self._file_features.get(b.path)
+                            if feat_b is None: continue
+                            if _cosine_similarity(feat_a, feat_b) >= threshold:
+                                plans.append({"action": "delete", "source": b.path,
+                                              "metadata": {"reason": f"ML similar to {Path(a.path).name}"}})
+                                seen.add(b.path)
+                                break
+                elif tool == "archive":
+                    archive_root = Path(request.get("base") or self.settings.archive_path).expanduser()
+                    cutoff = datetime.now() - timedelta(days=self.settings.archive_days)
+                    for i, f in enumerate(files):
+                        if worker.is_cancelled: break
+                        if i % 25 == 0:
+                            self.progress_update(i / n * 100, f"📦 Checking {i}/{n}")
+                        if f.modified < cutoff and not self.settings.is_ignored(f.path):
+                            cat_dir = archive_root / format_category(f.category)
+                            plans.append({"action": "archive", "source": f.path, "dest": str(cat_dir / f.name),
+                                          "dest_dir": cat_dir.name, "dest_exists": cat_dir.exists()})
+                elif tool == "cleanup":
+                    try:
+                        top_n = int(request.get("top_n") or 10)
+                    except (TypeError, ValueError):
+                        top_n = 10
+                    scored = [(p, s) for p, s in self._cleanup_scores.items() if not self.settings.is_ignored(p)]
+                    scored.sort(key=lambda x: x[1], reverse=True)
+                    for path, _ in scored[:top_n]:
+                        plans.append({"action": "delete", "source": path, "metadata": {"reason": "Smart Cleanup candidate"}})
+            except Exception as exc:
+                self.logger.exception("Plan build failed")
+                self.call_from_thread(lambda e=exc: self.notify(f"Plan build failed: {e}", severity="error"))
 
+            def _done() -> None:
+                self.progress_hide()
+                if plans:
+                    self.push_screen(DryRunScreen(plans, title=titles.get(tool, "Dry Run Preview")),
+                                     lambda c: self._execute_plans(plans, c))
+                else:
+                    self.notify("No actions planned.", severity="information")
+            self.call_from_thread(_done)
+
+        self._busy_worker = self.run_worker(work, name="build_plans", thread=True)
+
+    # ── Plan execution (with progress) ────────────────────────
     def _execute_plans(self, plans: list[dict], confirmed: bool) -> None:
         if not confirmed:
             self.notify("Cancelled.", severity="information")
@@ -1335,9 +1323,11 @@ class ShelvrApp(App[None]):
         def do_work() -> None:
             worker = get_current_worker()
             success = 0
-            for plan in plans:
+            n = max(len(plans), 1)
+            for i, plan in enumerate(plans):
                 if worker.is_cancelled or self._scan_cancel_event.is_set():
                     break
+                self.progress_update(i / n * 100, f"️ Executing {i + 1}/{n}")
                 try:
                     src = Path(plan["source"])
                     if not src.exists():
@@ -1366,21 +1356,55 @@ class ShelvrApp(App[None]):
                     self.logger.warning("Plan failed: %s", exc)
 
             def _finish() -> None:
-                try:
-                    self.notify(f"✅ {success}/{len(plans)} done", title="Done")
-                    self.run_scan(use_ml=False)
-                except Exception:
-                    pass
+                self.progress_hide()
+                self.notify(f"✅ {success}/{len(plans)} done", title="Done")
+                self.run_scan(use_ml=False)
             self.call_from_thread(_finish)
 
-        self.run_worker(do_work, name="execute_plans", thread=True)
+        self._busy_worker = self.run_worker(do_work, name="execute_plans", thread=True)
 
-    # ── Scanning ──
+    # ── Undo worker (with progress) ───────────────────────────
+    def run_undo_worker(self, ids: list[str]) -> None:
+        def work() -> None:
+            worker = get_current_worker()
+            results = []
+            n = max(len(ids), 1)
+            for i, entry_id in enumerate(ids):
+                if worker.is_cancelled: break
+                self.progress_update(i / n * 100, f"↩️ Undo {i + 1}/{n}")
+                entry = next((e for e in self.history.entries if e["id"] == entry_id), None)
+                if entry is None: continue
+                if entry.get("undone"):
+                    results.append(f"⏭️ {entry_id}: already undone")
+                    continue
+                if entry["action"] == "scan":
+                    results.append(f"⏭️ {entry_id}: scan (no undo needed)")
+                    self.history.mark_undone(entry_id)
+                    continue
+                success, msg = self.history.perform_undo(entry)
+                if success:
+                    self.history.mark_undone(entry_id)
+                    results.append(f"✅ {entry_id}")
+                else:
+                    results.append(f"❌ {entry_id}: {msg}")
+
+            def _done() -> None:
+                self.progress_hide()
+                ok = sum(1 for r in results if r.startswith("✅"))
+                self.notify(f"↩️ Undo finished: {ok}/{len(ids)} restored", title="Undo", timeout=6)
+                if isinstance(self.screen, HistoryScreen):
+                    self.screen._populate_table()
+                self.run_scan(use_ml=False)
+            self.call_from_thread(_done)
+
+        self._busy_worker = self.run_worker(work, name="undo_worker", thread=True)
+
+    # ── Scanning (with progress) ──────────────────────────────
     def run_scan(self, use_ml: bool = False) -> Worker[None]:
-        if self._scan_worker:
+        if self._busy_worker:
             self._scan_cancel_event.set()
             try:
-                self._scan_worker.cancel()
+                self._busy_worker.cancel()
             except Exception:
                 pass
         self.scan_result = None
@@ -1391,16 +1415,13 @@ class ShelvrApp(App[None]):
         self._drift_delta, self._cluster_histogram = None, {}
         self._scan_cancel_event.clear()
         self.refresh_table()
-        progress_row = self.query_one("#progress-row", Horizontal)
-        progress_row.styles.display = "block"
-        progress = self.query_one("#progress", ProgressBar)
-        progress.update(total=100, progress=0)
+        self.progress_show("⏳ Scanning… 0%")
         self.query_one("#stats-content", Static).update("⏳ Scanning...")
-        self._scan_worker = self.run_worker(
+        self._busy_worker = self.run_worker(
             partial(self._scan_folder, use_ml=use_ml, recursive=self.recursive_scan),
             name="scan_folder", thread=True,
         )
-        return self._scan_worker
+        return self._busy_worker
 
     def _scan_folder(self, use_ml: bool = False, recursive: bool = False) -> None:
         worker = get_current_worker()
@@ -1408,28 +1429,10 @@ class ShelvrApp(App[None]):
         def update_progress(val: float) -> None:
             if worker.is_cancelled or self._scan_cancel_event.is_set():
                 return
-            def _u() -> None:
-                try:
-                    self.query_one("#progress", ProgressBar).update(progress=val)
-                except Exception:
-                    pass
-            self.call_from_thread(_u)
+            self.progress_update(val, f"⏳ Scanning… {int(val)}%")
 
         def set_status(msg: str) -> None:
-            def _u() -> None:
-                try:
-                    self.query_one("#stats-content", Static).update(msg)
-                except Exception:
-                    pass
-            self.call_from_thread(_u)
-
-        def hide_progress() -> None:
-            def _u() -> None:
-                try:
-                    self.query_one("#progress-row", Horizontal).styles.display = "none"
-                except Exception:
-                    pass
-            self.call_from_thread(_u)
+            self._ui(lambda: self.query_one("#stats-content", Static).update(msg))
 
         try:
             target = self.config.target_path
@@ -1487,10 +1490,8 @@ class ShelvrApp(App[None]):
                 avg_depth = sum(len(Path(f.path).parts) for f in result.files) / total
                 avg_name_len = sum(len(f.name) for f in result.files) / total
                 ext_counts = Counter(f.extension.lower() for f in result.files)
-
                 impl = getattr(self.ml_engine, "_impl", self.ml_engine) if self.ml_engine else None
                 has_detailed = impl is not None and hasattr(impl, "predict_detailed")
-
                 for f in result.files:
                     file_features[f.path] = _extract_path_features(f.path)
                     cid, score, conf = -1, 0.0, 0.5
@@ -1538,13 +1539,11 @@ class ShelvrApp(App[None]):
                     anomaly_reasons[f.path] = reasons
                     if score > 1.5 or (category_counts.get(f.category, 0) / total) < 0.05:
                         anomalies.add(f.path)
-
                 entropy = _entropy(cluster_histogram)
                 self._folder_entropy = entropy
                 profile = "Focused Workspace" if entropy < 0.3 else "Mixed Content" if entropy < 0.7 else "Chaotic Dump"
                 if len(anomalies) / total > 0.15:
                     profile += " | High Anomaly Rate"
-
                 last_hist = None
                 raw_hist = self.history.get_last_histogram()
                 if raw_hist:
@@ -1565,10 +1564,8 @@ class ShelvrApp(App[None]):
                         p_curr = cluster_histogram.get(k, 0) / total_curr
                         m = (p_last + p_curr) / 2
                         if m > 0:
-                            if p_last > 0:
-                                js_div += p_last * math.log2(p_last / m)
-                            if p_curr > 0:
-                                js_div += p_curr * math.log2(p_curr / m)
+                            if p_last > 0: js_div += p_last * math.log2(p_last / m)
+                            if p_curr > 0: js_div += p_curr * math.log2(p_curr / m)
                     drift = js_div / 2
             else:
                 entropy, profile, drift = 0.0, "Empty Folder", None
@@ -1591,19 +1588,12 @@ class ShelvrApp(App[None]):
             elapsed = getattr(result, "elapsed", None)
             skipped = getattr(result, "skipped_files", 0)
             details = [f"{len(result.files)} files"]
-            if skipped:
-                details.append(f"{skipped} skipped")
-            if isinstance(elapsed, (int, float)):
-                details.append(f"{elapsed:.1f}s")
+            if skipped: details.append(f"{skipped} skipped")
+            if isinstance(elapsed, (int, float)): details.append(f"{elapsed:.1f}s")
             status = "🧠 ML scan complete" if use_ml else "✅ Standard scan complete"
             set_status(f"{status} | " + " | ".join(details))
-
-            def _n(msg=status) -> None:
-                try:
-                    self.notify(f"{msg} | " + " | ".join(details), title="Scan Complete", severity="information", timeout=3)
-                except Exception:
-                    pass
-            self.call_from_thread(_n)
+            self.call_from_thread(lambda msg=status: self.notify(f"{msg} | " + " | ".join(details),
+                                                                 title="Scan Complete", severity="information", timeout=3))
             self.history.add("scan", [], metadata={
                 "cluster_histogram": dict(cluster_histogram), "profile": profile,
                 "entropy": entropy, "elapsed": elapsed, "skipped_files": skipped,
@@ -1613,10 +1603,10 @@ class ShelvrApp(App[None]):
             set_status(f"❌ Scan failed: {exc}")
             self.call_from_thread(self.scroll_to_output)
         finally:
-            hide_progress()
+            self.progress_hide()
             def _c() -> None:
                 try:
-                    self._scan_worker = None
+                    self._busy_worker = None
                 except Exception:
                     pass
             self.call_from_thread(_c)
@@ -1859,34 +1849,25 @@ class ShelvrApp(App[None]):
         categories: dict[str, int] = {}
         for f in self.scan_result.files:
             categories[f.category] = categories.get(f.category, 0) + 1
-
         score, _ = folder_health_score(self.scan_result.files)
         grade = "Healthy" if score >= 80 else "Fair" if score >= 60 else "Cluttered" if score >= 40 else "Chaotic"
-
         lines = [f"📁 {total_files} files | 💾 {format_size(total_size)}", f"❤️ Health: {score}/100 ({grade})"]
         meta_bits = []
         elapsed = getattr(self.scan_result, "elapsed", None)
         skipped = getattr(self.scan_result, "skipped_files", 0)
         dirs = getattr(self.scan_result, "scanned_dirs", 0)
         dupes = getattr(self.scan_result, "duplicate_groups", 0)
-        if isinstance(elapsed, (int, float)):
-            meta_bits.append(f"⏱️ {elapsed:.1f}s")
-        if skipped:
-            meta_bits.append(f"⏭️ {skipped} skipped")
-        if dirs and self.recursive_scan:
-            meta_bits.append(f"📁 {dirs} dirs")
-        if dupes:
-            meta_bits.append(f"🔄 {dupes} duplicate groups")
-        if meta_bits:
-            lines.append(" | ".join(meta_bits))
+        if isinstance(elapsed, (int, float)): meta_bits.append(f"⏱️ {elapsed:.1f}s")
+        if skipped: meta_bits.append(f"⏭️ {skipped} skipped")
+        if dirs and self.recursive_scan: meta_bits.append(f"📁 {dirs} dirs")
+        if dupes: meta_bits.append(f"🔄 {dupes} duplicate groups")
+        if meta_bits: lines.append(" | ".join(meta_bits))
         lines.append("")
-
         profile_cls = "chaotic" if "Chaotic" in self._folder_profile else "mixed" if "Mixed" in self._folder_profile else ""
         self.query_one("#profile-badge", Static).update(f"📊 Profile: {self._folder_profile}")
         badge = self.query_one("#profile-badge", Static)
         badge.remove_class("chaotic", "mixed")
-        if profile_cls:
-            badge.add_class(profile_cls)
+        if profile_cls: badge.add_class(profile_cls)
         if self._drift_delta is not None:
             arrow = "↑" if self._drift_delta > 0.1 else "→" if self._drift_delta > 0.02 else "↓"
             lines.append(f"📈 Drift: {arrow} {self._drift_delta:.2f} vs last scan")
@@ -1911,49 +1892,39 @@ class ShelvrApp(App[None]):
             return
         files = self.scan_result.files
         cards: list[tuple[str, str, str, str]] = []
-
         risky = [f for f in files if f.category in ("executable", "config") and f.extension in (".exe", ".bat", ".cmd", ".msi", ".sh", ".bin", ".appimage")]
         if risky:
             cards.append(("🛡️ Risky Files", f"{len(risky)} potentially dangerous files detected.", "suggest-quarantine", "Quarantine All"))
-
         categories = {f.category for f in files}
         if len(categories) >= 4 and len(files) > 20:
             cards.append(("📁 Disorganized Folder", f"{len(files)} files across {len(categories)} categories.", "suggest-mapping", "Auto-Organize"))
-
         cutoff = datetime.now() - timedelta(days=90)
         old = [f for f in files if f.modified < cutoff]
         if old:
             cards.append(("📦 Archive Opportunity", f"{len(old)} files older than 90 days ({format_size(sum(f.size_mb for f in old))}).", "suggest-archive", "Preview Archive"))
-
         hashes: dict[str, int] = {}
         for f in files:
-            if f.hash:
-                hashes[f.hash] = hashes.get(f.hash, 0) + 1
+            if f.hash: hashes[f.hash] = hashes.get(f.hash, 0) + 1
         dupes = sum(1 for c in hashes.values() if c > 1)
         if dupes:
             cards.append(("🔄 Duplicates Found", f"{dupes} groups of identical files.", "suggest-dupes", "Preview Duplicates"))
-
         if self._anomaly_paths:
             cards.append(("🧠 ML Anomalies", f"{len(self._anomaly_paths)} unusual files detected.", "suggest-anomalies", "Review Anomalies"))
-
         try:
             lib_plans = build_librarian_plans(files[:500], self.config.target_path, self.settings.is_ignored, ml_engine=self.ml_engine)
         except Exception:
             lib_plans = []
         if lib_plans:
             cards.append(("🎵 Media Librarian", f"{len(lib_plans)} files can be regrouped into collections.", "suggest-librarian", "Preview"))
-
         self._habits = mine_habits(self.history.entries)
         for i, h in enumerate(self._habits[:2]):
             cards.append((f"📚 Learned Habit ×{h['count']}",
                           f"'{h['pattern'].split(':', 1)[1]}' files usually go to {h['dest']}.",
                           f"suggest-adopt-{i}", "Adopt Rule"))
-
         top_cleanup = sorted(self._cleanup_scores.items(), key=lambda x: x[1], reverse=True)[:5]
         if top_cleanup and top_cleanup[0][1] > 50:
             count = len([s for s in top_cleanup if s[1] > 50])
             cards.append(("🧹 Smart Cleanup", f"{count} high-score cleanup candidates ready.", "suggest-cleanup", "Preview Cleanup"))
-
         if not cards:
             suggestions_list.mount(Static("✅ Folder looks clean!"))
             return
@@ -1967,100 +1938,17 @@ class ShelvrApp(App[None]):
             suggestions_list.mount(card)
 
     # ── Smart actions ──
-    def _preview_smart_mapping(self) -> None:
-        if not self.scan_result:
-            self.notify("No scan data.", severity="warning")
-            return
-        base = self.config.target_path
-        plans = []
-        for f in self.scan_result.files:
-            if self.settings.is_ignored(f.path):
-                continue
-            dest_dir = None
-            for rule in self.settings.custom_rules:
-                m = rule.get("match", {})
-                if m.get("ext") and f.extension.lower() == m["ext"]:
-                    dest_dir = base / rule["dest"]
-                elif m.get("token") and m["token"] in f.name.lower():
-                    dest_dir = base / rule["dest"]
-                if dest_dir:
-                    break
-            if dest_dir is None:
-                dest_dir = base / format_category(f.category)
-            try:
-                if Path(f.path).resolve().parent == dest_dir.resolve():
-                    continue
-            except Exception:
-                pass
-            plans.append({"action": "move", "source": f.path, "dest": str(dest_dir / f.name),
-                          "dest_dir": dest_dir.name, "dest_exists": dest_dir.exists()})
-        if plans:
-            self.push_screen(DryRunScreen(plans, title="📁 Auto-Organize Preview"), lambda c: self._execute_plans(plans, c))
-        else:
-            self.notify("Folder is already organized.", severity="information")
-
-    def _preview_duplicates(self) -> None:
-        if not self.scan_result:
-            self.notify("No scan data.", severity="warning")
-            return
-        hash_map: dict[str, list[FileInfo]] = {}
-        for f in self.scan_result.files:
-            h = f.hash
-            if h is None:
-                try:
-                    with open(f.path, "rb") as fh:
-                        h = hashlib.md5(fh.read(1024 * 1024)).hexdigest()
-                except Exception:
-                    continue
-            if h:
-                hash_map.setdefault(h, []).append(f)
-        plans = []
-        for group in hash_map.values():
-            if len(group) > 1:
-                keep = max(group, key=lambda x: x.modified)
-                for old in group:
-                    if old is not keep:
-                        plans.append({"action": "delete", "source": old.path, "metadata": {"reason": f"duplicate of {keep.name}"}})
-        if plans:
-            self.push_screen(DryRunScreen(plans, title="🔄 Duplicate Sweeper"), lambda c: self._execute_plans(plans, c))
-        else:
-            self.notify("No duplicates found.", severity="information")
-
-    def _review_anomalies(self) -> None:
-        if not self._anomaly_paths:
-            self.notify("No anomalies detected.", severity="information")
-            return
-        self.show_only_anomalies = True
-        self.notify(f"Showing {len(self._anomaly_paths)} anomalous files.", severity="information")
-
     def _preview_archive_old(self) -> None:
         if not self.scan_result:
             self.notify("No scan data.", severity="warning")
             return
-        cutoff = datetime.now() - timedelta(days=self.settings.archive_days)
-        plans = []
-        archive_root = Path(self.settings.archive_path).expanduser()
-        for f in self.scan_result.files:
-            if f.modified < cutoff and not self.settings.is_ignored(f.path):
-                cat_dir = archive_root / format_category(f.category)
-                plans.append({"action": "archive", "source": f.path, "dest": str(cat_dir / f.name),
-                              "dest_dir": cat_dir.name, "dest_exists": cat_dir.exists()})
-        if plans:
-            self.push_screen(DryRunScreen(plans, title="📦 Archive Old Files"), lambda c: self._execute_plans(plans, c))
-        else:
-            self.notify("No old files to archive.", severity="information")
+        self._build_plans_worker({"tool": "archive", "base": self.settings.archive_path})
 
     def _preview_smart_cleanup(self) -> None:
         if not self.scan_result:
             self.notify("No scan data.", severity="warning")
             return
-        scored = [(p, s) for p, s in self._cleanup_scores.items() if not self.settings.is_ignored(p)]
-        scored.sort(key=lambda x: x[1], reverse=True)
-        plans = [{"action": "delete", "source": path, "metadata": {"reason": "Smart Cleanup candidate"}} for path, _ in scored[:10]]
-        if plans:
-            self.push_screen(DryRunScreen(plans, title="🧹 Smart Cleanup Preview"), lambda c: self._execute_plans(plans, c))
-        else:
-            self.notify("No cleanup candidates found.", severity="information")
+        self._build_plans_worker({"tool": "cleanup", "top_n": "10"})
 
     def _quarantine_anomalies(self) -> None:
         if not self._anomaly_paths:
@@ -2071,14 +1959,19 @@ class ShelvrApp(App[None]):
                   "dest_dir": quarantine.name, "dest_exists": quarantine.exists()} for path in self._anomaly_paths]
         self.push_screen(DryRunScreen(plans, title="🛡️ Quarantine Anomalies"), lambda c: self._execute_plans(plans, c))
 
+    def _review_anomalies(self) -> None:
+        if not self._anomaly_paths:
+            self.notify("No anomalies detected.", severity="information")
+            return
+        self.show_only_anomalies = True
+        self.notify(f"Showing {len(self._anomaly_paths)} anomalous files.", severity="information")
+
     # ── Single file actions ──
     def open_selected(self) -> None:
-        if self._highlighted_path:
-            self._open_file(self._highlighted_path)
+        if self._highlighted_path: self._open_file(self._highlighted_path)
 
     def reveal_selected(self) -> None:
-        if self._highlighted_path:
-            self._reveal_file(self._highlighted_path)
+        if self._highlighted_path: self._reveal_file(self._highlighted_path)
 
     def rename_selected(self) -> None:
         if not self._highlighted_path:
@@ -2154,6 +2047,17 @@ class ShelvrApp(App[None]):
         except Exception as exc:
             self.notify(f"Move failed: {exc}", severity="error")
 
+    @staticmethod
+    def _unique_dest(dest: Path) -> Path:
+        if not dest.exists():
+            return dest
+        stem, suffix, counter = dest.stem, dest.suffix, 1
+        while True:
+            candidate = dest.with_name(f"{stem} ({counter}){suffix}")
+            if not candidate.exists():
+                return candidate
+            counter += 1
+
     def _open_file(self, path: str) -> None:
         try:
             if sys.platform == "win32":
@@ -2177,10 +2081,6 @@ class ShelvrApp(App[None]):
         except Exception as exc:
             self.notify(f"Cannot reveal: {exc}", severity="error")
 
-
-# ────────────────────────────────
-# CLI
-# ────────────────────────────────
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
