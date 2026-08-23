@@ -278,18 +278,64 @@ class AppSettings:
 
 
 # ────────────────────────────────
-# Shared modal CSS — header layout fixed so ✕ never overlaps
+# Shared modal CSS — Grid header prevents overflow, border/outline none removes outlines
 # ────────────────────────────────
 
 _MODAL_BASE_CSS = """
-.modal-dialog { border: tall #e58e8e; background: #12121b; padding: 0; overflow-y: auto; }
-.modal-header { height: 3; background: #14141f; border-bottom: solid #34344a; padding: 0 1; }
-.modal-title { width: 1fr; height: 3; content-align: left middle; color: #b3f0b3; text-style: bold; }
-.modal-close { width: 3; min-width: 3; max-width: 3; height: 3; padding: 0; margin: 0; border: none; background: #e58e8e; color: #0f0f16; text-style: bold; }
-.modal-close:hover { background: #f2b0b0; }
-.modal-body { padding: 1; }
-.modal-actions { height: auto; margin-top: 1; grid-size: 1; grid-gutter: 0; }
-.modal-actions Button { width: 100%; }
+.modal-dialog {
+    border: tall #e58e8e;
+    background: #12121b;
+    padding: 0;
+    overflow: hidden; /* Prevents any child from spilling outside the border */
+}
+.modal-header {
+    grid-size: 2;
+    grid-columns: 1fr 3; /* Title takes remaining space, close button takes exactly 3 cells */
+    height: 3;
+    background: #14141f;
+    border-bottom: solid #34344a;
+    padding: 0;
+}
+.modal-title {
+    height: 3;
+    content-align: left middle;
+    color: #b3f0b3;
+    text-style: bold;
+    padding: 0 1;
+}
+.modal-close {
+    width: 3;
+    min-width: 3;
+    max-width: 3;
+    height: 3;
+    padding: 0;
+    margin: 0;
+    border: none;      /* Removes Textual's default vertical/horizontal button borders */
+    outline: none;     /* Removes focus outline */
+    background: #e58e8e;
+    color: #0f0f16;
+    text-style: bold;
+    content-align: center middle;
+}
+.modal-close:hover, .modal-close:focus {
+    background: #f2b0b0;
+    border: none;
+    outline: none;
+}
+.modal-body {
+    padding: 1;
+    height: 1fr;
+    overflow-y: auto;
+}
+.modal-actions {
+    height: auto;
+    margin-top: 1;
+    grid-size: 1;
+    grid-gutter: 0;
+}
+.modal-actions Button {
+    width: 100%;
+}
 """
 
 
@@ -311,7 +357,7 @@ class ConfirmDeleteScreen(ModalScreen[bool]):
     def compose(self) -> ComposeResult:
         mode = "Safe Quarantine" if self.safe_mode else "PERMANENT"
         with Container(classes="modal-dialog"):
-            with Horizontal(classes="modal-header"):
+            with Grid(classes="modal-header"):
                 yield Static("Confirm Delete", classes="modal-title")
                 yield Button("✕", classes="modal-close")
             with Vertical(classes="modal-body"):
@@ -335,7 +381,7 @@ class ConfirmClearHistoryScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Container(classes="modal-dialog"):
-            with Horizontal(classes="modal-header"):
+            with Grid(classes="modal-header"):
                 yield Static("Clear History", classes="modal-title")
                 yield Button("✕", classes="modal-close")
             with Vertical(classes="modal-body"):
@@ -370,7 +416,7 @@ class BrowseScreen(ModalScreen[Path]):
 
     def compose(self) -> ComposeResult:
         with Container(classes="modal-dialog"):
-            with Horizontal(classes="modal-header"):
+            with Grid(classes="modal-header"):
                 yield Static("📂 Select Folder to Scan", classes="modal-title")
                 yield Button("✕", classes="modal-close")
             with Vertical(classes="modal-body"):
@@ -427,7 +473,7 @@ class DryRunScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Container(classes="modal-dialog"):
-            with Horizontal(classes="modal-header"):
+            with Grid(classes="modal-header"):
                 yield Static(self.title, classes="modal-title")
                 yield Button("✕", classes="modal-close")
             with Vertical(classes="modal-body"):
@@ -469,7 +515,7 @@ class RenameScreen(ModalScreen[str | None]):
 
     def compose(self) -> ComposeResult:
         with Container(classes="modal-dialog"):
-            with Horizontal(classes="modal-header"):
+            with Grid(classes="modal-header"):
                 yield Static("✏️ Rename File", classes="modal-title")
                 yield Button("✕", classes="modal-close")
             with Vertical(classes="modal-body"):
@@ -500,7 +546,7 @@ class RelatedFilesScreen(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Container(classes="modal-dialog"):
-            with Horizontal(classes="modal-header"):
+            with Grid(classes="modal-header"):
                 yield Static(f"🔍 Related to: {Path(self.target_path).name}", classes="modal-title")
                 yield Button("✕", classes="modal-close")
             with Vertical(classes="modal-body"):
@@ -543,7 +589,7 @@ class CommandPaletteScreen(ModalScreen[str | None]):
 
     def compose(self) -> ComposeResult:
         with Container(classes="modal-dialog"):
-            with Horizontal(classes="modal-header"):
+            with Grid(classes="modal-header"):
                 yield Static("⌘ Command Palette", classes="modal-title")
                 yield Button("✕", classes="modal-close")
             with Vertical(classes="modal-body"):
@@ -579,7 +625,7 @@ class CommandPaletteScreen(ModalScreen[str | None]):
 class ToolsScreen(ModalScreen[list[dict]]):
     CSS = _MODAL_BASE_CSS + """
     ToolsScreen { align: center middle; }
-    .modal-dialog { width: 88; height: 46; overflow-y: auto; }
+    .modal-dialog { width: 88; height: 46; }
     Collapsible { margin-bottom: 1; }
     Collapsible > .collapsible--content { background: #101016; padding: 1; }
     .tool-input { margin-bottom: 1; }
@@ -593,7 +639,7 @@ class ToolsScreen(ModalScreen[list[dict]]):
 
     def compose(self) -> ComposeResult:
         with Container(classes="modal-dialog"):
-            with Horizontal(classes="modal-header"):
+            with Grid(classes="modal-header"):
                 yield Static("🔧 Advanced Tools", classes="modal-title")
                 yield Button("✕", classes="modal-close")
             with Vertical(classes="modal-body"):
@@ -707,7 +753,7 @@ class ToolsScreen(ModalScreen[list[dict]]):
 class SettingsScreen(ModalScreen[None]):
     CSS = _MODAL_BASE_CSS + """
     SettingsScreen { align: center middle; }
-    .modal-dialog { width: 88; height: 46; overflow-y: auto; }
+    .modal-dialog { width: 88; height: 46; }
     TextArea { height: 6; margin-bottom: 1; }
     """
 
@@ -717,7 +763,7 @@ class SettingsScreen(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Container(classes="modal-dialog"):
-            with Horizontal(classes="modal-header"):
+            with Grid(classes="modal-header"):
                 yield Static("⚙️ Settings", classes="modal-title")
                 yield Button("✕", classes="modal-close")
             with Vertical(classes="modal-body"):
@@ -780,7 +826,7 @@ class HistoryScreen(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Container(classes="modal-dialog"):
-            with Horizontal(classes="modal-header"):
+            with Grid(classes="modal-header"):
                 yield Static("📜 History & Undo", classes="modal-title")
                 yield Button("✕", classes="modal-close")
             with Vertical(classes="modal-body"):
