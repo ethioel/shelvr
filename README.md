@@ -17,17 +17,10 @@
 
 ---
 
-## 🎬 Preview
+## 🖼️ Screenshot
 
-> *Add a screenshot or asciinema recording here!*
+> <img width="1920" height="1014" alt="Image" src="https://github.com/user-attachments/assets/be9a1869-ef7c-42b4-9d71-426a596f5473" />
 >
-> ```bash
-> # Record your terminal session
-> pip install asciinema
-> asciinema rec shelvr-demo.cast
-> ```
-
-![Demo](screenshots/demo.png)
 
 ---
 
@@ -130,23 +123,6 @@ export SHELVR_LOG_LEVEL="DEBUG"
 shelvr
 ```
 
----
-
-## 🏗️ Architecture
-
-```
-shelvr/
-├── src/shelvr/
-│   ├── app.py          # Textual TUI application
-│   ├── scanner.py      # File system scanning engine
-│   ├── categorizer.py  # Extension + ML categorization
-│   ├── downloader.py   # GitHub Releases model fetcher
-│   ├── config.py       # Environment-based configuration
-│   └── utils.py        # Logging and formatting helpers
-├── tests/              # pytest suite
-├── models/             # ML model storage (gitignored)
-└── pyproject.toml      # Modern Python packaging
-```
 
 ---
 
@@ -178,26 +154,6 @@ pytest
 pre-commit install
 pre-commit run --all-files
 ```
-
----
-
-## 📦 Model Management
-
-The ML models are **not** included in the Python package due to size constraints. They are distributed via [GitHub Releases](https://github.com/ethioel/shelvr/releases).
-
-Required files:
-- `shelvr_stacker.joblib`
-- `shelvr_scaler.joblib`
-- `shelvr_kmeans.joblib`
-- `shelvr_label_encoder.joblib`
-
-### For Contributors
-
-If you want to train and contribute new models:
-1. Train your ensemble using scikit-learn
-2. Export with `joblib.dump()`
-3. Upload to a new GitHub Release
-4. Update the default `SHELVR_RELEASE_URL`
 
 ---
 
