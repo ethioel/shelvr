@@ -25,9 +25,10 @@ logger = logging.getLogger("shelvr.inference")
 # Configuration
 # ──────────────────────────────────────────────
 
+
 class EntropyMode(Enum):
-    HEAD = auto()          # first N bytes only (fast)
-    HEAD_TAIL = auto()     # first + last N bytes (better for large files)
+    HEAD = auto()  # first N bytes only (fast)
+    HEAD_TAIL = auto()  # first + last N bytes (better for large files)
     MULTI_SAMPLE = auto()  # sample at head / 25% / 50% / 75% / tail
 
 
@@ -38,7 +39,7 @@ class EngineConfig:
     # Entropy
     entropy_sample_size: int = 4096
     entropy_mode: EntropyMode = EntropyMode.HEAD_TAIL
-    entropy_fallback: float = 0.85       # assumed entropy when unreadable
+    entropy_fallback: float = 0.85  # assumed entropy when unreadable
 
     # Prediction
     anomaly_distance_threshold: float = 1.5
@@ -60,12 +61,13 @@ DEFAULT_CONFIG = EngineConfig()
 # Prediction result
 # ──────────────────────────────────────────────
 
+
 @dataclass(frozen=True, slots=True)
 class PredictionResult:
     category: str
-    confidence: float          # 0.0 – 1.0
+    confidence: float  # 0.0 – 1.0
     cluster_id: int
-    anomaly_score: float       # higher = more anomalous
+    anomaly_score: float  # higher = more anomalous
     is_anomaly: bool
     entropy: float
     elapsed_ms: float
@@ -76,22 +78,128 @@ class PredictionResult:
 # ──────────────────────────────────────────────
 
 EXT_CATEGORIES: list[str] = [
-    ".3gp", ".7z", ".aac", ".ai", ".alac", ".app", ".arj", ".avi",
-    ".azw", ".bat", ".bin", ".bmp", ".bz2", ".c", ".cab", ".cfg",
-    ".cmd", ".conf", ".cpp", ".cs", ".csv", ".dart", ".deb", ".debug",
-    ".dll", ".dmg", ".doc", ".docx", ".eps", ".err", ".exe", ".fb2",
-    ".flac", ".flv", ".gif", ".go", ".groovy", ".gz", ".html", ".ico",
-    ".ini", ".iso", ".java", ".jpeg", ".jpg", ".js", ".json", ".key",
-    ".kt", ".lit", ".log", ".lua", ".lz", ".m", ".m4a", ".m4v", ".md",
-    ".mkv", ".mobi", ".mov", ".mp3", ".mp4", ".mpg", ".mpeg", ".msi",
-    ".odf", ".odp", ".ods", ".odt", ".ogg", ".opus", ".out", ".pages",
-    ".pdf", ".php", ".pl", ".plist", ".png", ".pps", ".ppt", ".pptx",
-    ".prc", ".properties", ".py", ".rar", ".raw", ".rb", ".rpm", ".rs",
-    ".rtf", ".scala", ".sh", ".so", ".sql", ".svg", ".swift", ".tar",
-    ".tar.gz", ".tgz", ".tif", ".tiff", ".tmp", ".toml", ".trace",
-    ".ts", ".tsv", ".txt", ".wav", ".webm", ".webp", ".wma", ".wmv",
-    ".wpd", ".wps", ".xls", ".xlsx", ".xml", ".xz", ".yaml", ".yml",
-    ".zip", ".zst",
+    ".3gp",
+    ".7z",
+    ".aac",
+    ".ai",
+    ".alac",
+    ".app",
+    ".arj",
+    ".avi",
+    ".azw",
+    ".bat",
+    ".bin",
+    ".bmp",
+    ".bz2",
+    ".c",
+    ".cab",
+    ".cfg",
+    ".cmd",
+    ".conf",
+    ".cpp",
+    ".cs",
+    ".csv",
+    ".dart",
+    ".deb",
+    ".debug",
+    ".dll",
+    ".dmg",
+    ".doc",
+    ".docx",
+    ".eps",
+    ".err",
+    ".exe",
+    ".fb2",
+    ".flac",
+    ".flv",
+    ".gif",
+    ".go",
+    ".groovy",
+    ".gz",
+    ".html",
+    ".ico",
+    ".ini",
+    ".iso",
+    ".java",
+    ".jpeg",
+    ".jpg",
+    ".js",
+    ".json",
+    ".key",
+    ".kt",
+    ".lit",
+    ".log",
+    ".lua",
+    ".lz",
+    ".m",
+    ".m4a",
+    ".m4v",
+    ".md",
+    ".mkv",
+    ".mobi",
+    ".mov",
+    ".mp3",
+    ".mp4",
+    ".mpg",
+    ".mpeg",
+    ".msi",
+    ".odf",
+    ".odp",
+    ".ods",
+    ".odt",
+    ".ogg",
+    ".opus",
+    ".out",
+    ".pages",
+    ".pdf",
+    ".php",
+    ".pl",
+    ".plist",
+    ".png",
+    ".pps",
+    ".ppt",
+    ".pptx",
+    ".prc",
+    ".properties",
+    ".py",
+    ".rar",
+    ".raw",
+    ".rb",
+    ".rpm",
+    ".rs",
+    ".rtf",
+    ".scala",
+    ".sh",
+    ".so",
+    ".sql",
+    ".svg",
+    ".swift",
+    ".tar",
+    ".tar.gz",
+    ".tgz",
+    ".tif",
+    ".tiff",
+    ".tmp",
+    ".toml",
+    ".trace",
+    ".ts",
+    ".tsv",
+    ".txt",
+    ".wav",
+    ".webm",
+    ".webp",
+    ".wma",
+    ".wmv",
+    ".wpd",
+    ".wps",
+    ".xls",
+    ".xlsx",
+    ".xml",
+    ".xz",
+    ".yaml",
+    ".yml",
+    ".zip",
+    ".zst",
 ]
 
 _EXT_LOOKUP: dict[str, int] = {ext: i for i, ext in enumerate(EXT_CATEGORIES)}
@@ -105,35 +213,105 @@ _COMPOUND_EXTS: dict[str, str] = {
 }
 
 # Keyword banks (lowercase)
-_AUDIO_KEYWORDS = frozenset({
-    "track", "song", "podcast", "mix", "beat", "sample", "voice",
-    "interview", "lecture", "audio", "recording", "vocal",
-})
-_PRES_KEYWORDS = frozenset({
-    "slides", "deck", "keynote", "presentation", "talk", "webinar",
-    "demo", "pitch", "seminar", "conference",
-})
-_SHEET_KEYWORDS = frozenset({
-    "sales", "budget", "financial", "metrics", "analytics", "forecast",
-    "quarterly", "annual", "revenue", "data", "report", "invoice",
-})
-_DOC_EXTS = frozenset({
-    ".pdf", ".docx", ".txt", ".md", ".rtf", ".odt", ".pages",
-    ".key", ".doc", ".wps", ".wpd",
-})
-_IMAGE_EXTS = frozenset({
-    ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif",
-    ".svg", ".ico", ".eps", ".ai", ".psd", ".raw",
-})
-_AUDIO_EXTS = frozenset({
-    ".mp3", ".wav", ".wma", ".aac", ".flac", ".ogg", ".m4a", ".opus",
-    ".aiff", ".alac",
-})
+_AUDIO_KEYWORDS = frozenset(
+    {
+        "track",
+        "song",
+        "podcast",
+        "mix",
+        "beat",
+        "sample",
+        "voice",
+        "interview",
+        "lecture",
+        "audio",
+        "recording",
+        "vocal",
+    }
+)
+_PRES_KEYWORDS = frozenset(
+    {
+        "slides",
+        "deck",
+        "keynote",
+        "presentation",
+        "talk",
+        "webinar",
+        "demo",
+        "pitch",
+        "seminar",
+        "conference",
+    }
+)
+_SHEET_KEYWORDS = frozenset(
+    {
+        "sales",
+        "budget",
+        "financial",
+        "metrics",
+        "analytics",
+        "forecast",
+        "quarterly",
+        "annual",
+        "revenue",
+        "data",
+        "report",
+        "invoice",
+    }
+)
+_DOC_EXTS = frozenset(
+    {
+        ".pdf",
+        ".docx",
+        ".txt",
+        ".md",
+        ".rtf",
+        ".odt",
+        ".pages",
+        ".key",
+        ".doc",
+        ".wps",
+        ".wpd",
+    }
+)
+_IMAGE_EXTS = frozenset(
+    {
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".gif",
+        ".bmp",
+        ".webp",
+        ".tiff",
+        ".tif",
+        ".svg",
+        ".ico",
+        ".eps",
+        ".ai",
+        ".psd",
+        ".raw",
+    }
+)
+_AUDIO_EXTS = frozenset(
+    {
+        ".mp3",
+        ".wav",
+        ".wma",
+        ".aac",
+        ".flac",
+        ".ogg",
+        ".m4a",
+        ".opus",
+        ".aiff",
+        ".alac",
+    }
+)
 
 
 # ──────────────────────────────────────────────
 # Engine
 # ──────────────────────────────────────────────
+
 
 class ShelvrEngine:
     """
@@ -196,9 +374,7 @@ class ShelvrEngine:
             self.scaler = joblib.load(self._model_dir / "shelvr_scaler.joblib")
             self.kmeans = joblib.load(self._model_dir / "shelvr_kmeans.joblib")
             self.le = joblib.load(self._model_dir / "shelvr_label_encoder.joblib")
-            self.selected_indices = np.load(
-                self._model_dir / "selected_feature_indices.npy"
-            )
+            self.selected_indices = np.load(self._model_dir / "selected_feature_indices.npy")
 
             self._validate()
 
@@ -232,9 +408,7 @@ class ShelvrEngine:
 
         max_idx = int(self.selected_indices.max())
         if max_idx >= 25:
-            raise ValueError(
-                f"Feature index {max_idx} out of range (expected < 25)"
-            )
+            raise ValueError(f"Feature index {max_idx} out of range (expected < 25)")
 
         if not hasattr(self.model, "predict"):
             raise TypeError("Loaded model does not expose a predict() method")
@@ -387,9 +561,7 @@ class ShelvrEngine:
 
     # ── anomaly scoring ───────────────────────
 
-    def _anomaly_score_from_distance(
-        self, x_scaled: np.ndarray, cluster_id: int
-    ) -> float:
+    def _anomaly_score_from_distance(self, x_scaled: np.ndarray, cluster_id: int) -> float:
         """
         Euclidean distance from the assigned K-Means centroid,
         normalised by the mean centroid distance so the score is
@@ -404,9 +576,7 @@ class ShelvrEngine:
 
             # Normalise: mean distance of all centroids to the global centre
             global_center = centers.mean(axis=0)
-            mean_spread = float(
-                np.mean([np.linalg.norm(c - global_center) for c in centers])
-            )
+            mean_spread = float(np.mean([np.linalg.norm(c - global_center) for c in centers]))
 
             if mean_spread < 1e-9:
                 return dist
@@ -442,7 +612,8 @@ class ShelvrEngine:
             if file_size > self.cfg.max_file_size_for_entropy:
                 logger.debug(
                     "Skipping entropy for large file (%d bytes): %s",
-                    file_size, filepath,
+                    file_size,
+                    filepath,
                 )
                 return self.cfg.entropy_fallback
 
@@ -535,9 +706,7 @@ class ShelvrEngine:
         num_digits = sum(c.isdigit() for c in filename)
         num_underscores = filename.count("_")
         num_dots = max(0, filename.count(".") - 1)
-        word_count = len(
-            filename.replace("_", " ").replace(".", " ").replace("-", " ").split()
-        )
+        word_count = len(filename.replace("_", " ").replace(".", " ").replace("-", " ").split())
         has_date = 1 if (any(c.isdigit() for c in filename) and name_len > 8) else 0
         has_readme = 1 if ("readme" in filename.lower() or "license" in filename.lower()) else 0
 
@@ -562,33 +731,36 @@ class ShelvrEngine:
 
         ext_encoded = self._encode_extension(ext)
 
-        return np.array([
-            size_kb,
-            entropy,
-            float(dt.day),
-            float(dt.hour),
-            float(dt.weekday()),
-            float(name_len),
-            float(num_digits),
-            float(num_underscores),
-            float(num_dots),
-            float(word_count),
-            float(has_date),
-            float(has_readme),
-            size_log,
-            hour_sin,
-            hour_cos,
-            day_sin,
-            day_cos,
-            float(ext_len),
-            float(is_doc_ext),
-            float(has_audio_kw),
-            float(has_pres_kw),
-            float(has_sheet_kw),
-            float(is_image_ext),
-            float(is_audio_ext),
-            float(ext_encoded),
-        ], dtype=np.float64)
+        return np.array(
+            [
+                size_kb,
+                entropy,
+                float(dt.day),
+                float(dt.hour),
+                float(dt.weekday()),
+                float(name_len),
+                float(num_digits),
+                float(num_underscores),
+                float(num_dots),
+                float(word_count),
+                float(has_date),
+                float(has_readme),
+                size_log,
+                hour_sin,
+                hour_cos,
+                day_sin,
+                day_cos,
+                float(ext_len),
+                float(is_doc_ext),
+                float(has_audio_kw),
+                float(has_pres_kw),
+                float(has_sheet_kw),
+                float(is_image_ext),
+                float(is_audio_ext),
+                float(ext_encoded),
+            ],
+            dtype=np.float64,
+        )
 
     # ── cache helpers ─────────────────────────
 

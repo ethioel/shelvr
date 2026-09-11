@@ -1,4 +1,5 @@
 """Metadata-driven Media Librarian."""
+
 from __future__ import annotations
 
 import re
@@ -9,6 +10,7 @@ from pathlib import Path
 
 try:  # optional rich tagging
     from mutagen import File as MutagenFile
+
     HAVE_MUTAGEN = True
 except ImportError:
     HAVE_MUTAGEN = False
@@ -16,7 +18,12 @@ except ImportError:
 AUDIO = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".wav", ".opus", ".wma"}
 VIDEO = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".wmv", ".mpg", ".mpeg"}
 DOCS = {".pdf", ".epub", ".mobi", ".azw3"}
-KIND_FOLDERS = {"audio": "Music", "video": "Videos", "document": "Books & Docs", "image": "Pictures"}
+KIND_FOLDERS = {
+    "audio": "Music",
+    "video": "Videos",
+    "document": "Books & Docs",
+    "image": "Pictures",
+}
 CAT_TO_KIND = {"audio": "audio", "video": "video", "document": "document", "image": "image"}
 
 SERIES_RE = re.compile(r"^(?P<show>.+?)[. _]+S(?P<s>\d{1,2})[. _]?E(?P<e>\d{1,3})", re.I)
@@ -47,6 +54,7 @@ def _to_int(v) -> int | None:
 
 # ── Zero-dependency tag parsers ─────────────────────────────
 
+
 def _parse_id3v1(path: Path) -> dict:
     try:
         with open(path, "rb") as f:
@@ -55,8 +63,13 @@ def _parse_id3v1(path: Path) -> dict:
         if tag[:3] != b"TAG":
             return {}
         dec = lambda b: b.decode("latin1").strip("\x00 ").strip()
-        return {"title": dec(tag[3:33]), "artist": dec(tag[33:63]),
-                "album": dec(tag[63:93]), "year": dec(tag[93:97]), "source": "tags"}
+        return {
+            "title": dec(tag[3:33]),
+            "artist": dec(tag[33:63]),
+            "album": dec(tag[63:93]),
+            "year": dec(tag[93:97]),
+            "source": "tags",
+        }
     except Exception:
         return {}
 
@@ -68,25 +81,36 @@ def _parse_id3v2(path: Path) -> dict:
             head = f.read(10)
             if head[:3] != b"ID3":
                 return {}
-            size = ((head[6] & 127) << 21) | ((head[7] & 127) << 14) | ((head[8] & 127) << 7) | (head[9] & 127)
+            size = (
+                ((head[6] & 127) << 21)
+                | ((head[7] & 127) << 14)
+                | ((head[8] & 127) << 7)
+                | (head[9] & 127)
+            )
             ver = head[3]
             data = f.read(min(size, 256 * 1024))
         pos = 0
         hdr_len = 10 if ver >= 3 else 6
-        names = {"TIT2": "title", "TPE1": "artist", "TALB": "album",
-                 "TYER": "year", "TDRC": "year", "TRCK": "track"}
+        names = {
+            "TIT2": "title",
+            "TPE1": "artist",
+            "TALB": "album",
+            "TYER": "year",
+            "TDRC": "year",
+            "TRCK": "track",
+        }
         while pos + hdr_len <= len(data):
             if ver >= 3:
-                fid = data[pos:pos + 4].decode("latin1")
-                fsz = int.from_bytes(data[pos + 4:pos + 8], "big")
+                fid = data[pos : pos + 4].decode("latin1")
+                fsz = int.from_bytes(data[pos + 4 : pos + 8], "big")
                 pos += 10
             else:
-                fid = data[pos:pos + 3].decode("latin1")
-                fsz = int.from_bytes(data[pos + 3:pos + 6], "big")
+                fid = data[pos : pos + 3].decode("latin1")
+                fsz = int.from_bytes(data[pos + 3 : pos + 6], "big")
                 pos += 6
             if fsz <= 0 or pos + fsz > len(data):
                 break
-            val = data[pos:pos + fsz]
+            val = data[pos : pos + fsz]
             pos += fsz
             if fid in names and val:
                 enc = val[0]
@@ -135,16 +159,29 @@ def _mutagen_meta(path: Path) -> dict:
                     return str(v[0]) if isinstance(v, list) else str(v)
             return ""
 
-        return {"title": g("TIT2", "title", "©nam"), "artist": g("TPE1", "artist", "©ART"),
-                "album": g("TALB", "album", "©alb"), "year": g("TDRC", "TYER", "date", "©day"),
-                "track": g("TRCK", "tracknumber"), "source": "tags"}
+        return {
+            "title": g("TIT2", "title", "©nam"),
+            "artist": g("TPE1", "artist", "©ART"),
+            "album": g("TALB", "album", "©alb"),
+            "year": g("TDRC", "TYER", "date", "©day"),
+            "track": g("TRCK", "tracknumber"),
+            "source": "tags",
+        }
     except Exception:
         return {}
 
 
 def read_media_meta(path: Path) -> MediaMeta:
     ext = path.suffix.lower()
-    kind = "audio" if ext in AUDIO else "video" if ext in VIDEO else "document" if ext in DOCS else "other"
+    kind = (
+        "audio"
+        if ext in AUDIO
+        else "video"
+        if ext in VIDEO
+        else "document"
+        if ext in DOCS
+        else "other"
+    )
     data: dict = {}
     if HAVE_MUTAGEN:
         data = _mutagen_meta(path)
@@ -154,9 +191,12 @@ def read_media_meta(path: Path) -> MediaMeta:
         data = _parse_pdf(path)
     meta = MediaMeta(
         kind=kind,
-        title=data.get("title", ""), artist=data.get("artist", ""),
-        album=data.get("album", ""), year=str(data.get("year", ""))[:4],
-        track=_to_int(data.get("track")), source=data.get("source", "filename"),
+        title=data.get("title", ""),
+        artist=data.get("artist", ""),
+        album=data.get("album", ""),
+        year=str(data.get("year", ""))[:4],
+        track=_to_int(data.get("track")),
+        source=data.get("source", "filename"),
     )
     if not meta.title:
         meta.title = path.stem
@@ -192,7 +232,15 @@ def build_librarian_plans(files, base: Path, is_ignored, ml_engine=None) -> list
         if is_ignored(f.path):
             continue
         ext = f.extension.lower()
-        kind = "audio" if ext in AUDIO else "video" if ext in VIDEO else "document" if ext in DOCS else None
+        kind = (
+            "audio"
+            if ext in AUDIO
+            else "video"
+            if ext in VIDEO
+            else "document"
+            if ext in DOCS
+            else None
+        )
         meta = read_media_meta(Path(f.path)) if kind else MediaMeta(kind="other")
 
         if kind is None and use_ml:
@@ -229,14 +277,21 @@ def build_librarian_plans(files, base: Path, is_ignored, ml_engine=None) -> list
                     continue
             except Exception:
                 pass
-            plans.append({
-                "action": "move", "source": f.path, "dest": str(dest_dir / f.name),
-                "dest_dir": dest_dir.name, "dest_exists": dest_dir.exists(), "via": via,
-            })
+            plans.append(
+                {
+                    "action": "move",
+                    "source": f.path,
+                    "dest": str(dest_dir / f.name),
+                    "dest_dir": dest_dir.name,
+                    "dest_exists": dest_dir.exists(),
+                    "via": via,
+                }
+            )
     return plans
 
 
 # ── Folder Health Score ─────────────────────────────────────
+
 
 def folder_health_score(files) -> tuple[int, dict[str, int]]:
     if not files:
@@ -262,6 +317,7 @@ def folder_health_score(files) -> tuple[int, dict[str, int]]:
 
 # ── Habit Learning ("teach by doing") ───────────────────────
 
+
 def mine_habits(history_entries, min_count: int = 2) -> list[dict]:
     buckets: dict[tuple[str, str], list] = {}
     for e in history_entries:
@@ -278,7 +334,8 @@ def mine_habits(history_entries, min_count: int = 2) -> list[dict]:
 
     habits = [
         {"pattern": k, "dest": dest, "count": len(items)}
-        for (k, dest), items in buckets.items() if len(items) >= min_count
+        for (k, dest), items in buckets.items()
+        if len(items) >= min_count
     ]
     habits.sort(key=lambda h: h["count"], reverse=True)
     return habits[:5]

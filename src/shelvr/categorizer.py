@@ -143,6 +143,7 @@ def categorize_by_extension(ext: str) -> Category:
 @dataclass
 class MLEngine:
     """Wrapper for the ML inference engine."""
+
     def predict_with_confidence(self, file_path: str) -> tuple[Category, float]:
         """Predict category with confidence score using predict_proba."""
         if self._engine is None:
@@ -151,8 +152,9 @@ class MLEngine:
 
         try:
             # Access underlying sklearn model for probabilities
-            if hasattr(self._engine, 'model') and hasattr(self._engine.model, 'predict_proba'):
+            if hasattr(self._engine, "model") and hasattr(self._engine.model, "predict_proba"):
                 import numpy as np
+
                 x_pruned = self._engine._extract_features_from_path(file_path)
                 x_scaled = self._engine.scaler.transform(x_pruned)
                 cluster = self._engine.kmeans.predict(x_scaled)
@@ -173,6 +175,7 @@ class MLEngine:
             self.logger.debug("ML prediction failed: %s", exc)
             cat = categorize_by_extension(Path(file_path).suffix)
             return cat, 0.5
+
     model_path: Path
     logger: Logger
     _engine: Any | None = None

@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 # Data Structures
 # ────────────────────────────────
 
+
 @dataclass(slots=True)
 class FileInfo:
     path: str
@@ -45,7 +46,7 @@ class FileInfo:
     depth: int = 0
 
     # New: content-aware fields
-    detected_type: str = "unknown"   # magic-byte detection result
+    detected_type: str = "unknown"  # magic-byte detection result
     is_empty: bool = False
     age_days: int = 0
 
@@ -79,15 +80,24 @@ class ScanResult:
 
     def to_dataframe(self):
         import pandas as pd
+
         rows = [
             {
-                "name": f.name, "path": f.path, "extension": f.extension,
-                "size_bytes": f.size_bytes, "size_human": f.size_human,
-                "size_mb": f.size_mb, "modified": f.modified,
-                "category": f.category, "hash": f.hash,
-                "is_hidden": f.is_hidden, "is_system": f.is_system,
-                "is_symlink": f.is_symlink, "depth": f.depth,
-                "detected_type": f.detected_type, "is_empty": f.is_empty,
+                "name": f.name,
+                "path": f.path,
+                "extension": f.extension,
+                "size_bytes": f.size_bytes,
+                "size_human": f.size_human,
+                "size_mb": f.size_mb,
+                "modified": f.modified,
+                "category": f.category,
+                "hash": f.hash,
+                "is_hidden": f.is_hidden,
+                "is_system": f.is_system,
+                "is_symlink": f.is_symlink,
+                "depth": f.depth,
+                "detected_type": f.detected_type,
+                "is_empty": f.is_empty,
                 "age_days": f.age_days,
             }
             for f in self.files
@@ -113,45 +123,45 @@ class _Candidate:
 # Checked in order; first match wins.
 _MAGIC_SIGNATURES: list[tuple[bytes, int, str]] = [
     # (magic_bytes, offset, detected_type)
-    (b"\x89PNG\r\n\x1a\n",          0, "image"),
-    (b"\xff\xd8\xff",                0, "image"),
-    (b"GIF87a",                      0, "image"),
-    (b"GIF89a",                      0, "image"),
-    (b"RIFF",                        0, "image"),   # could be webp/avi – refined below
-    (b"BM",                          0, "image"),
-    (b"%PDF",                        0, "document"),
-    (b"PK\x03\x04",                  0, "archive"),
-    (b"PK\x05\x06",                  0, "archive"),
-    (b"PK\x07\x08",                  0, "archive"),
-    (b"\x1f\x8b",                    0, "archive"),
-    (b"BZh",                         0, "archive"),
-    (b"\xfd7zXZ\x00",                0, "archive"),
-    (b"7z\xbc\xaf\x27\x1c",          0, "archive"),
-    (b"Rar!\x1a\x07",                0, "archive"),
-    (b"\x37\x7a\xbc\xaf",            0, "archive"),
-    (b"ID3",                         0, "audio"),
-    (b"\xff\xfb",                    0, "audio"),
-    (b"\xff\xf3",                    0, "audio"),
-    (b"\xff\xf2",                    0, "audio"),
-    (b"OggS",                        0, "audio"),
-    (b"fLaC",                        0, "audio"),
-    (b"\x00\x00\x00",                0, "audio"),   # m4a/aac – refined by extension
-    (b"\x1a\x45\xdf\xa3",            0, "video"),   # MKV/WebM
-    (b"\x00\x00\x00\x18ftyp",        0, "video"),
-    (b"\x00\x00\x00\x1cftyp",        0, "video"),
-    (b"\x00\x00\x00\x20ftyp",        0, "video"),
-    (b"\x30\x26\xb2\x75",            0, "video"),   # WMV/ASF
-    (b"\x00\x00\x01\xba",            0, "video"),   # MPEG
-    (b"\x00\x00\x01\xb3",            0, "video"),
-    (b"MZ",                          0, "executable"),
-    (b"\x7fELF",                     0, "executable"),
-    (b"\xca\xfe\xba\xbe",            0, "executable"),  # Mach-O
-    (b"\xcf\xfa\xed\xfe",            0, "executable"),  # Mach-O 64
-    (b"SQLite format 3\x00",         0, "database"),
-    (b"\x00\x01\x00\x00\x00",        0, "font"),    # TTF
-    (b"OTTO",                        0, "font"),    # OTF
-    (b"wOFF",                        0, "font"),
-    (b"wOF2",                        0, "font"),
+    (b"\x89PNG\r\n\x1a\n", 0, "image"),
+    (b"\xff\xd8\xff", 0, "image"),
+    (b"GIF87a", 0, "image"),
+    (b"GIF89a", 0, "image"),
+    (b"RIFF", 0, "image"),  # could be webp/avi – refined below
+    (b"BM", 0, "image"),
+    (b"%PDF", 0, "document"),
+    (b"PK\x03\x04", 0, "archive"),
+    (b"PK\x05\x06", 0, "archive"),
+    (b"PK\x07\x08", 0, "archive"),
+    (b"\x1f\x8b", 0, "archive"),
+    (b"BZh", 0, "archive"),
+    (b"\xfd7zXZ\x00", 0, "archive"),
+    (b"7z\xbc\xaf\x27\x1c", 0, "archive"),
+    (b"Rar!\x1a\x07", 0, "archive"),
+    (b"\x37\x7a\xbc\xaf", 0, "archive"),
+    (b"ID3", 0, "audio"),
+    (b"\xff\xfb", 0, "audio"),
+    (b"\xff\xf3", 0, "audio"),
+    (b"\xff\xf2", 0, "audio"),
+    (b"OggS", 0, "audio"),
+    (b"fLaC", 0, "audio"),
+    (b"\x00\x00\x00", 0, "audio"),  # m4a/aac – refined by extension
+    (b"\x1a\x45\xdf\xa3", 0, "video"),  # MKV/WebM
+    (b"\x00\x00\x00\x18ftyp", 0, "video"),
+    (b"\x00\x00\x00\x1cftyp", 0, "video"),
+    (b"\x00\x00\x00\x20ftyp", 0, "video"),
+    (b"\x30\x26\xb2\x75", 0, "video"),  # WMV/ASF
+    (b"\x00\x00\x01\xba", 0, "video"),  # MPEG
+    (b"\x00\x00\x01\xb3", 0, "video"),
+    (b"MZ", 0, "executable"),
+    (b"\x7fELF", 0, "executable"),
+    (b"\xca\xfe\xba\xbe", 0, "executable"),  # Mach-O
+    (b"\xcf\xfa\xed\xfe", 0, "executable"),  # Mach-O 64
+    (b"SQLite format 3\x00", 0, "database"),
+    (b"\x00\x01\x00\x00\x00", 0, "font"),  # TTF
+    (b"OTTO", 0, "font"),  # OTF
+    (b"wOFF", 0, "font"),
+    (b"wOF2", 0, "font"),
 ]
 
 _MAGIC_HEADER_SIZE = 16  # bytes to read for signature check
@@ -188,80 +198,223 @@ def _detect_type_by_signature(path: Path, size: int) -> str:
 # ────────────────────────────────
 
 _SPECIAL_SUFFIXES: tuple[tuple[str, str], ...] = (
-    (".tar.gz", "archive"), (".tar.bz2", "archive"),
-    (".tar.xz", "archive"),  (".tar.zst", "archive"),
-    (".tar.lz4", "archive"), (".tar.lz", "archive"),
-    (".tar.lzma", "archive"),(".tar.z", "archive"),
+    (".tar.gz", "archive"),
+    (".tar.bz2", "archive"),
+    (".tar.xz", "archive"),
+    (".tar.zst", "archive"),
+    (".tar.lz4", "archive"),
+    (".tar.lz", "archive"),
+    (".tar.lzma", "archive"),
+    (".tar.z", "archive"),
 )
 
 _EXTENSION_MAP: dict[str, str] = {
     # Images
-    ".jpg": "image", ".jpeg": "image", ".png": "image", ".gif": "image",
-    ".bmp": "image", ".svg": "image", ".webp": "image", ".ico": "image",
-    ".tiff": "image", ".tif": "image", ".heic": "image", ".heif": "image",
-    ".raw": "image", ".cr2": "image", ".nef": "image", ".arw": "image",
-    ".dng": "image", ".avif": "image", ".jfif": "image",
+    ".jpg": "image",
+    ".jpeg": "image",
+    ".png": "image",
+    ".gif": "image",
+    ".bmp": "image",
+    ".svg": "image",
+    ".webp": "image",
+    ".ico": "image",
+    ".tiff": "image",
+    ".tif": "image",
+    ".heic": "image",
+    ".heif": "image",
+    ".raw": "image",
+    ".cr2": "image",
+    ".nef": "image",
+    ".arw": "image",
+    ".dng": "image",
+    ".avif": "image",
+    ".jfif": "image",
     # Documents
-    ".pdf": "document", ".doc": "document", ".docx": "document", ".odt": "document",
-    ".rtf": "document", ".tex": "document", ".txt": "document", ".md": "document",
-    ".markdown": "document", ".epub": "document", ".mobi": "document",
-    ".azw": "document", ".azw3": "document", ".fb2": "document", ".pages": "document",
+    ".pdf": "document",
+    ".doc": "document",
+    ".docx": "document",
+    ".odt": "document",
+    ".rtf": "document",
+    ".tex": "document",
+    ".txt": "document",
+    ".md": "document",
+    ".markdown": "document",
+    ".epub": "document",
+    ".mobi": "document",
+    ".azw": "document",
+    ".azw3": "document",
+    ".fb2": "document",
+    ".pages": "document",
     # Spreadsheets
-    ".xls": "spreadsheet", ".xlsx": "spreadsheet", ".csv": "spreadsheet",
-    ".tsv": "spreadsheet", ".ods": "spreadsheet", ".numbers": "spreadsheet",
+    ".xls": "spreadsheet",
+    ".xlsx": "spreadsheet",
+    ".csv": "spreadsheet",
+    ".tsv": "spreadsheet",
+    ".ods": "spreadsheet",
+    ".numbers": "spreadsheet",
     # Presentations
-    ".ppt": "presentation", ".pptx": "presentation",
-    ".odp": "presentation", ".key": "presentation",
+    ".ppt": "presentation",
+    ".pptx": "presentation",
+    ".odp": "presentation",
+    ".key": "presentation",
     # Video
-    ".mp4": "video", ".avi": "video", ".mkv": "video", ".mov": "video",
-    ".wmv": "video", ".flv": "video", ".webm": "video", ".m4v": "video",
-    ".mpeg": "video", ".mpg": "video", ".3gp": "video", ".ts": "video",
+    ".mp4": "video",
+    ".avi": "video",
+    ".mkv": "video",
+    ".mov": "video",
+    ".wmv": "video",
+    ".flv": "video",
+    ".webm": "video",
+    ".m4v": "video",
+    ".mpeg": "video",
+    ".mpg": "video",
+    ".3gp": "video",
+    ".ts": "video",
     # Audio
-    ".mp3": "audio", ".wav": "audio", ".flac": "audio", ".aac": "audio",
-    ".ogg": "audio", ".wma": "audio", ".m4a": "audio", ".opus": "audio",
-    ".aiff": "audio", ".aif": "audio", ".mid": "audio", ".midi": "audio",
+    ".mp3": "audio",
+    ".wav": "audio",
+    ".flac": "audio",
+    ".aac": "audio",
+    ".ogg": "audio",
+    ".wma": "audio",
+    ".m4a": "audio",
+    ".opus": "audio",
+    ".aiff": "audio",
+    ".aif": "audio",
+    ".mid": "audio",
+    ".midi": "audio",
     # Archives
-    ".zip": "archive", ".rar": "archive", ".7z": "archive", ".tar": "archive",
-    ".gz": "archive", ".bz2": "archive", ".xz": "archive", ".tgz": "archive",
-    ".tbz2": "archive", ".txz": "archive", ".zst": "archive", ".lz": "archive",
-    ".lzma": "archive", ".cab": "archive", ".iso": "archive", ".img": "archive",
-    ".dmg": "archive", ".apk": "archive", ".xapk": "archive",
+    ".zip": "archive",
+    ".rar": "archive",
+    ".7z": "archive",
+    ".tar": "archive",
+    ".gz": "archive",
+    ".bz2": "archive",
+    ".xz": "archive",
+    ".tgz": "archive",
+    ".tbz2": "archive",
+    ".txz": "archive",
+    ".zst": "archive",
+    ".lz": "archive",
+    ".lzma": "archive",
+    ".cab": "archive",
+    ".iso": "archive",
+    ".img": "archive",
+    ".dmg": "archive",
+    ".apk": "archive",
+    ".xapk": "archive",
     # Code
-    ".py": "code", ".js": "code", ".ts": "code", ".jsx": "code", ".tsx": "code",
-    ".html": "code", ".htm": "code", ".css": "code", ".scss": "code",
-    ".sass": "code", ".less": "code", ".java": "code", ".c": "code",
-    ".cpp": "code", ".h": "code", ".hpp": "code", ".cs": "code", ".go": "code",
-    ".rs": "code", ".swift": "code", ".kt": "code", ".php": "code", ".rb": "code",
-    ".sh": "code", ".bash": "code", ".zsh": "code", ".ps1": "code", ".sql": "code",
-    ".json": "code", ".xml": "code", ".yaml": "code", ".yml": "code",
-    ".toml": "code", ".ini": "code", ".cfg": "code", ".conf": "code",
-    ".dockerfile": "code", ".makefile": "code", ".vue": "code", ".svelte": "code",
-    ".astro": "code", ".ipynb": "code", ".lua": "code", ".pl": "code",
-    ".r": "code", ".jl": "code", ".dart": "code", ".sol": "code",
+    ".py": "code",
+    ".js": "code",
+    ".ts": "code",
+    ".jsx": "code",
+    ".tsx": "code",
+    ".html": "code",
+    ".htm": "code",
+    ".css": "code",
+    ".scss": "code",
+    ".sass": "code",
+    ".less": "code",
+    ".java": "code",
+    ".c": "code",
+    ".cpp": "code",
+    ".h": "code",
+    ".hpp": "code",
+    ".cs": "code",
+    ".go": "code",
+    ".rs": "code",
+    ".swift": "code",
+    ".kt": "code",
+    ".php": "code",
+    ".rb": "code",
+    ".sh": "code",
+    ".bash": "code",
+    ".zsh": "code",
+    ".ps1": "code",
+    ".sql": "code",
+    ".json": "code",
+    ".xml": "code",
+    ".yaml": "code",
+    ".yml": "code",
+    ".toml": "code",
+    ".ini": "code",
+    ".cfg": "code",
+    ".conf": "code",
+    ".dockerfile": "code",
+    ".makefile": "code",
+    ".vue": "code",
+    ".svelte": "code",
+    ".astro": "code",
+    ".ipynb": "code",
+    ".lua": "code",
+    ".pl": "code",
+    ".r": "code",
+    ".jl": "code",
+    ".dart": "code",
+    ".sol": "code",
     # Executables
-    ".exe": "executable", ".msi": "executable", ".pkg": "executable",
-    ".deb": "executable", ".rpm": "executable", ".appimage": "executable",
-    ".bat": "executable", ".cmd": "executable", ".bin": "executable",
-    ".run": "executable", ".jar": "executable", ".ps1xml": "executable",
+    ".exe": "executable",
+    ".msi": "executable",
+    ".pkg": "executable",
+    ".deb": "executable",
+    ".rpm": "executable",
+    ".appimage": "executable",
+    ".bat": "executable",
+    ".cmd": "executable",
+    ".bin": "executable",
+    ".run": "executable",
+    ".jar": "executable",
+    ".ps1xml": "executable",
     # Fonts
-    ".ttf": "font", ".otf": "font", ".woff": "font", ".woff2": "font", ".eot": "font",
+    ".ttf": "font",
+    ".otf": "font",
+    ".woff": "font",
+    ".woff2": "font",
+    ".eot": "font",
     # 3D
-    ".obj": "3d", ".fbx": "3d", ".stl": "3d", ".blend": "3d", ".dae": "3d",
-    ".3ds": "3d", ".gltf": "3d", ".glb": "3d", ".usd": "3d", ".usda": "3d",
+    ".obj": "3d",
+    ".fbx": "3d",
+    ".stl": "3d",
+    ".blend": "3d",
+    ".dae": "3d",
+    ".3ds": "3d",
+    ".gltf": "3d",
+    ".glb": "3d",
+    ".usd": "3d",
+    ".usda": "3d",
     ".usdz": "3d",
     # Design
-    ".psd": "design", ".ai": "design", ".sketch": "design", ".fig": "design",
-    ".xd": "design", ".afdesign": "design", ".afphoto": "design", ".kra": "design",
+    ".psd": "design",
+    ".ai": "design",
+    ".sketch": "design",
+    ".fig": "design",
+    ".xd": "design",
+    ".afdesign": "design",
+    ".afphoto": "design",
+    ".kra": "design",
     # Databases
-    ".db": "database", ".sqlite": "database", ".sqlite3": "database",
-    ".mdb": "database", ".accdb": "database", ".db3": "database", ".s3db": "database",
+    ".db": "database",
+    ".sqlite": "database",
+    ".sqlite3": "database",
+    ".mdb": "database",
+    ".accdb": "database",
+    ".db3": "database",
+    ".s3db": "database",
 }
 
 _FILENAME_ONLY_MAP: dict[str, str] = {
-    "makefile": "code", "dockerfile": "code", "rakefile": "code",
-    "gemfile": "code", "procfile": "code", "cmakelists.txt": "code",
-    ".gitignore": "config", ".gitattributes": "config", ".editorconfig": "config",
-    "license": "document", "readme": "document", "changelog": "document",
+    "makefile": "code",
+    "dockerfile": "code",
+    "rakefile": "code",
+    "gemfile": "code",
+    "procfile": "code",
+    "cmakelists.txt": "code",
+    ".gitignore": "config",
+    ".gitattributes": "config",
+    ".editorconfig": "config",
+    "license": "document",
+    "readme": "document",
+    "changelog": "document",
 }
 
 
@@ -284,16 +437,25 @@ def _guess_category(path: Path, ml_engine: MLEngine | None = None) -> str:
     try:
         mime, _ = mimetypes.guess_type(str(path))
         if mime:
-            if mime.startswith("image/"):     return "image"
-            if mime.startswith("video/"):     return "video"
-            if mime.startswith("audio/"):     return "audio"
-            if mime.startswith("text/"):      return "document"
-            if mime == "application/pdf":     return "document"
+            if mime.startswith("image/"):
+                return "image"
+            if mime.startswith("video/"):
+                return "video"
+            if mime.startswith("audio/"):
+                return "audio"
+            if mime.startswith("text/"):
+                return "document"
+            if mime == "application/pdf":
+                return "document"
             if mime in {
-                "application/zip", "application/x-rar-compressed",
-                "application/x-7z-compressed", "application/gzip",
-                "application/x-tar", "application/x-bzip2",
-                "application/x-xz", "application/zstd",
+                "application/zip",
+                "application/x-rar-compressed",
+                "application/x-7z-compressed",
+                "application/gzip",
+                "application/x-tar",
+                "application/x-bzip2",
+                "application/x-xz",
+                "application/zstd",
             }:
                 return "archive"
     except Exception:
@@ -302,9 +464,8 @@ def _guess_category(path: Path, ml_engine: MLEngine | None = None) -> str:
     # ML fallback
     if ml_engine is not None and getattr(ml_engine, "is_available", False):
         try:
-            predict_fn = (
-                getattr(ml_engine, "predict_category", None)
-                or getattr(ml_engine, "predict", None)
+            predict_fn = getattr(ml_engine, "predict_category", None) or getattr(
+                ml_engine, "predict", None
             )
             if predict_fn:
                 ml_cat = predict_fn(str(path))
@@ -385,11 +546,23 @@ class FileScanner:
     """
 
     DEFAULT_IGNORE_PATTERNS: tuple[str, ...] = (
-        ".git", ".hg", ".svn", "__pycache__",
-        ".mypy_cache", ".pytest_cache", ".ruff_cache",
-        ".venv", "venv", ".tox", "node_modules",
-        "$RECYCLE.BIN", "System Volume Information",
-        ".Spotlight-V100", ".Trashes", ".fseventsd", "Recovery",
+        ".git",
+        ".hg",
+        ".svn",
+        "__pycache__",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".venv",
+        "venv",
+        ".tox",
+        "node_modules",
+        "$RECYCLE.BIN",
+        "System Volume Information",
+        ".Spotlight-V100",
+        ".Trashes",
+        ".fseventsd",
+        "Recovery",
     )
 
     def __init__(
@@ -436,16 +609,14 @@ class FileScanner:
 
         # Ignore patterns
         base_patterns = (
-            list(self.DEFAULT_IGNORE_PATTERNS) if ignore_patterns is None
-            else list(ignore_patterns)
+            list(self.DEFAULT_IGNORE_PATTERNS) if ignore_patterns is None else list(ignore_patterns)
         )
         if extra_ignore_patterns:
             base_patterns.extend(extra_ignore_patterns)
         self.ignore_patterns = base_patterns
 
         self._ignore_names = {
-            p.lower() for p in self.ignore_patterns
-            if p and not any(c in p for c in "*?[/\\")
+            p.lower() for p in self.ignore_patterns if p and not any(c in p for c in "*?[/\\")
         }
         self._ignore_globs = [
             p.replace("\\", "/").lower()
@@ -547,7 +718,12 @@ class FileScanner:
 
         # ── Phase 2: Metadata + hashing (10–100%) ──────────────────
         self._process_candidates(
-            candidates, result, ml_engine, cancelled, emit_progress, total,
+            candidates,
+            result,
+            ml_engine,
+            cancelled,
+            emit_progress,
+            total,
         )
 
         # ── Phase 3: Post-processing ─────────────────────────────────
@@ -722,19 +898,27 @@ class FileScanner:
         now = datetime.now()
 
         # If hashing is enabled and we have multiple workers, use a thread pool
-        use_pool = (
-            self.enable_hashing
-            and self.hash_mode != "none"
-            and self.hash_workers > 1
-        )
+        use_pool = self.enable_hashing and self.hash_mode != "none" and self.hash_workers > 1
 
         if use_pool:
             self._process_with_pool(
-                candidates, result, ml_engine, cancelled, emit_progress, total, now,
+                candidates,
+                result,
+                ml_engine,
+                cancelled,
+                emit_progress,
+                total,
+                now,
             )
         else:
             self._process_sequential(
-                candidates, result, ml_engine, cancelled, emit_progress, total, now,
+                candidates,
+                result,
+                ml_engine,
+                cancelled,
+                emit_progress,
+                total,
+                now,
             )
 
     def _process_sequential(
@@ -788,9 +972,7 @@ class FileScanner:
                     break
                 if self.enable_hashing and self.hash_mode != "none":
                     size = int(cand.stat_result.st_size)
-                    fut = pool.submit(
-                        self._compute_hash, cand.path, size, cancelled
-                    )
+                    fut = pool.submit(self._compute_hash, cand.path, size, cancelled)
                     futures[fut] = idx
 
             # Process metadata while hashes compute in background
@@ -814,7 +996,10 @@ class FileScanner:
 
                 try:
                     info = self._build_file_info(
-                        cand, ml_engine, cancelled, now,
+                        cand,
+                        ml_engine,
+                        cancelled,
+                        now,
                         precomputed_hash=hash_results.get(idx - 1),
                     )
                     result.files.append(info)
@@ -909,25 +1094,19 @@ class FileScanner:
             cat_counts[f.category] = cat_counts.get(f.category, 0) + 1
             ext_counts[f.extension] = ext_counts.get(f.extension, 0) + 1
 
-        result.category_counts = dict(
-            sorted(cat_counts.items(), key=lambda x: x[1], reverse=True)
-        )
-        result.extension_counts = dict(
-            sorted(ext_counts.items(), key=lambda x: x[1], reverse=True)
-        )
+        result.category_counts = dict(sorted(cat_counts.items(), key=lambda x: x[1], reverse=True))
+        result.extension_counts = dict(sorted(ext_counts.items(), key=lambda x: x[1], reverse=True))
 
         # Top-N lists
-        result.largest_files = sorted(
-            result.files, key=lambda f: f.size_bytes, reverse=True
-        )[: self.top_n]
+        result.largest_files = sorted(result.files, key=lambda f: f.size_bytes, reverse=True)[
+            : self.top_n
+        ]
 
-        result.newest_files = sorted(
-            result.files, key=lambda f: f.modified, reverse=True
-        )[: self.top_n]
+        result.newest_files = sorted(result.files, key=lambda f: f.modified, reverse=True)[
+            : self.top_n
+        ]
 
-        result.oldest_files = sorted(
-            result.files, key=lambda f: f.modified
-        )[: self.top_n]
+        result.oldest_files = sorted(result.files, key=lambda f: f.modified)[: self.top_n]
 
         # Duplicate group count
         if self.enable_hashing:
@@ -943,9 +1122,7 @@ class FileScanner:
         if len(result.errors) < self.max_errors:
             result.errors.append(message)
         elif not result.errors_truncated:
-            result.errors.append(
-                f"... additional errors truncated (limit {self.max_errors})"
-            )
+            result.errors.append(f"... additional errors truncated (limit {self.max_errors})")
             result.errors_truncated = True
         self.logger.warning(message)
 
@@ -961,12 +1138,8 @@ class FileScanner:
 
         attrs = getattr(st, "st_file_attributes", 0)
         if attrs:
-            hidden = hidden or bool(
-                attrs & getattr(stat_module, "FILE_ATTRIBUTE_HIDDEN", 2)
-            )
-            system = bool(
-                attrs & getattr(stat_module, "FILE_ATTRIBUTE_SYSTEM", 4)
-            )
+            hidden = hidden or bool(attrs & getattr(stat_module, "FILE_ATTRIBUTE_HIDDEN", 2))
+            system = bool(attrs & getattr(stat_module, "FILE_ATTRIBUTE_SYSTEM", 4))
 
         return hidden, system
 
