@@ -1,25 +1,60 @@
 """Main Textual TUI application for shelvr — v2.0"""
 from __future__ import annotations
-import argparse, fnmatch, hashlib, json, math, os, re, shutil, subprocess, sys, threading, time, uuid
+
+import argparse
+import fnmatch
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
 from collections import Counter
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
+
+from rich.syntax import Syntax
 from textual.app import App, ComposeResult
 from textual.containers import Container, Grid, Horizontal, Vertical
 from textual.reactive import reactive
 from textual.screen import ModalScreen
-from textual.widgets import (Button, Collapsible, DataTable, DirectoryTree, Footer, Header, Input, Label,
-    ProgressBar, Rule, Static, TabbedContent, TabPane, TextArea)
-from rich.syntax import Syntax
+from textual.widgets import (
+    Button,
+    Collapsible,
+    DataTable,
+    DirectoryTree,
+    Footer,
+    Header,
+    Input,
+    Label,
+    ProgressBar,
+    Rule,
+    Static,
+    TabbedContent,
+    TabPane,
+    TextArea,
+)
 from textual.worker import Worker, get_current_worker
+
 from shelvr.categorizer import MLEngine
 from shelvr.config import Config
 from shelvr.downloader import ModelDownloader
-from shelvr.scanner import FileScanner, FileInfo, ScanResult
+from shelvr.scanner import FileInfo, FileScanner, ScanResult
 from shelvr.utils import format_size, setup_logging, truncate_name
+
 try:
-    from shelvr.librarian import build_librarian_plans, folder_health_score, mine_habits, habit_to_rule
+    from shelvr.librarian import (
+        build_librarian_plans,
+        folder_health_score,
+        habit_to_rule,
+        mine_habits,
+    )
 except ImportError:
     def build_librarian_plans(*a, **k): return []
     def folder_health_score(files): return 100, {}
@@ -920,8 +955,7 @@ class ShelvrApp(App[None]):
         elif "rail-similar" in classes: self._show_related_files()
         elif "rail-mark" in classes: self.action_toggle_mark()
         elif "rail-cleanup" in classes: self._preview_smart_cleanup()
-        elif "rail-archive" in classes: self._preview_archive_old()
-        elif "suggest-archive" in classes: self._preview_archive_old()
+        elif "rail-archive" in classes or "suggest-archive" in classes: self._preview_archive_old()
         elif "suggest-cleanup" in classes: self._preview_smart_cleanup()
         elif "suggest-quarantine" in classes: self._quarantine_anomalies()
         elif "suggest-mapping" in classes: self._preview_smart_mapping()
@@ -952,8 +986,7 @@ class ShelvrApp(App[None]):
                         dest_dir = None
                         for rule in self.settings.custom_rules:
                             m = rule.get("match", {})
-                            if m.get("ext") and f.extension.lower() == m["ext"]: dest_dir = base / rule["dest"]
-                            elif m.get("token") and m["token"] in f.name.lower(): dest_dir = base / rule["dest"]
+                            if m.get("ext") and f.extension.lower() == m["ext"] or m.get("token") and m["token"] in f.name.lower(): dest_dir = base / rule["dest"]
                             if dest_dir: break
                         if dest_dir is None: dest_dir = base / format_category(f.category)
                         try:
@@ -1223,8 +1256,7 @@ class ShelvrApp(App[None]):
                 cat = rule.get("category")
                 if not cat: continue
                 m = rule.get("match", {})
-                if m.get("ext") and f.extension.lower() == m["ext"]: f.category = cat
-                elif m.get("token") and m["token"] in f.name.lower(): f.category = cat
+                if m.get("ext") and f.extension.lower() == m["ext"] or m.get("token") and m["token"] in f.name.lower(): f.category = cat
     def _apply_teach(self, path, chosen) -> None:
         if not chosen: return
         ext = Path(path).suffix.lower()
@@ -1346,7 +1378,7 @@ class ShelvrApp(App[None]):
         ext = Path(path).suffix.lower()
         if ext not in (".txt", ".md", ".py", ".js", ".json", ".yaml", ".yml", ".csv", ".log", ".ini", ".cfg", ".html", ".css", ".ts", ".rs", ".go", ".java", ".c", ".cpp", ".h"): return None
         try:
-            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            with open(path, encoding="utf-8", errors="ignore") as f:
                 lines = []
                 for i, line in enumerate(f):
                     if i >= max_lines: lines.append("..."); break
@@ -1506,8 +1538,7 @@ class ShelvrApp(App[None]):
             dest_dir = None
             for rule in self.settings.custom_rules:
                 m = rule.get("match", {})
-                if m.get("ext") and f.extension.lower() == m["ext"]: dest_dir = base / rule["dest"]; break
-                elif m.get("token") and m["token"] in f.name.lower(): dest_dir = base / rule["dest"]; break
+                if m.get("ext") and f.extension.lower() == m["ext"] or m.get("token") and m["token"] in f.name.lower(): dest_dir = base / rule["dest"]; break
             if dest_dir is None: dest_dir = base / format_category(f.category)
             try:
                 if Path(f.path).resolve().parent == dest_dir.resolve(): continue

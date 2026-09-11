@@ -148,7 +148,7 @@ class MLEngine:
         if self._engine is None:
             cat = categorize_by_extension(Path(file_path).suffix)
             return cat, 1.0
-        
+
         try:
             # Access underlying sklearn model for probabilities
             if hasattr(self._engine, 'model') and hasattr(self._engine.model, 'predict_proba'):
@@ -164,7 +164,7 @@ class MLEngine:
             else:
                 pred_str = self._engine.predict(file_path)
                 confidence = 1.0
-            
+
             for cat in Category:
                 if cat.key == pred_str:
                     return cat, confidence
