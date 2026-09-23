@@ -60,7 +60,7 @@ pip install -e ".[dev]"
 shelvr --download-models
 ```
 
-Or manually download the `.joblib` files from the [latest release](https://github.com/ethioel/shelvr/releases/latest) and place them in:
+Or manually download the `.joblib` files from the [kaggle dataset](https://www.kaggle.com/datasets/ethioel/shelvr-ensemble-model) and place them in:
 - **Linux/macOS**: `~/.local/share/shelvr/models/`
 - **Windows**: `%LOCALAPPDATA%\shelvr/models/`
 
